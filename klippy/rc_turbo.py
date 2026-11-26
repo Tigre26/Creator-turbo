@@ -62,24 +62,39 @@ def interpola(punti, x):
 
 
 def torre_da_testo(testo):
-    """1/0 se il G-code dice se la torre di spurgo e' attiva, None se no.
-
-    Con 'print_sequence = by object' Orca lascia acceso enable_prime_tower
-    ma la torre NON la genera (una sola torre non servirebbe: ne servirebbe
-    una per oggetto). Senza questo controllo il plugin crede che la torre
-    inneschi l'ugello e salta lo spurgo di riserva: primo layer difettoso.
-    """
+    """1/0 se le impostazioni di Orca in coda al G-code accendono la torre,
+    None se il file non lo dice. E' solo l'interruttore: se la torre c'e'
+    davvero lo dice file_ha_torre()."""
     trovato = None
     for m in re.finditer(r'^[ \t]*;[ \t]*(enable_prime_tower|wipe_tower)'
                          r'[ \t]*=[ \t]*(\S+)', testo, re.M):
         trovato = m.group(2).strip().lower() in ('1', 'true')
-    if trovato:
-        for m in re.finditer(r'^[ \t]*;[ \t]*(print_sequence|complete_objects)'
-                             r'[ \t]*=[ \t]*(.+)$', testo, re.M):
-            v = m.group(2).strip().strip('"').lower()
-            if 'object' in v or v in ('1', 'true'):
-                trovato = False
     return trovato
+
+
+SEGNI_TORRE = (b'; WIPE_TOWER_START', b';TYPE:Prime tower',
+               b'; CP TOOLCHANGE START')
+
+
+def file_ha_torre(percorso, blocco=1024 * 1024):
+    """True se nel G-code c'e' davvero la torre, False se no, None se il file
+    non si legge. Serve perche' l'interruttore da solo non basta: stampando
+    per oggetto le versioni vecchie di Orca lo lasciano acceso senza fare la
+    torre, la 2.5 invece la fa. Si ferma al primo segno trovato."""
+    coda = max(len(x) for x in SEGNI_TORRE)
+    try:
+        with open(percorso, 'rb') as f:
+            prima = b''
+            while True:
+                pezzo = f.read(blocco)
+                if not pezzo:
+                    return False
+                cerca = prima + pezzo
+                if any(x in cerca for x in SEGNI_TORRE):
+                    return True
+                prima = cerca[-coda:]
+    except OSError:
+        return None
 
 
 def materiali_da_testo(testo):
@@ -626,7 +641,14 @@ class RCTurbo:
     def _torre_dal_file(self):
         testo = self._coda_file()
         self.materiali_file = materiali_da_testo(testo)
-        return torre_da_testo(testo) if testo else None
+        torre = torre_da_testo(testo) if testo else None
+        if torre:
+            sd = self.printer.lookup_object('virtual_sdcard', None)
+            percorso = sd.file_path() if sd is not None else None
+            vera = file_ha_torre(percorso) if percorso else None
+            if vera is not None:
+                torre = vera
+        return torre
 
     def _temp_attesa(self, heater, temp):
         # In stampa Orca mette le testine posate a (stampa - 80 C): il PETG

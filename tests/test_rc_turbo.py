@@ -125,13 +125,29 @@ class Funzioni(unittest.TestCase):
         self.assertTrue(rc.torre_da_testo("; enable_prime_tower = 1\n"))
         self.assertFalse(rc.torre_da_testo("; enable_prime_tower = 0\n"))
         self.assertIsNone(rc.torre_da_testo("; altro = 1\n"))
-        # per oggetto: Orca lascia acceso l'interruttore ma non la genera
-        self.assertFalse(rc.torre_da_testo(
-            "; enable_prime_tower = 1\n; print_sequence = by object\n"))
+        # l'interruttore da solo: la stampa per oggetto non lo spegne piu'
         self.assertTrue(rc.torre_da_testo(
-            "; enable_prime_tower = 1\n; print_sequence = by layer\n"))
-        self.assertFalse(rc.torre_da_testo(
-            "; enable_prime_tower = 1\n; complete_objects = 1\n"))
+            "; enable_prime_tower = 1\n; print_sequence = by object\n"))
+
+    def test_torre_nel_file(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        def file(contenuto):
+            p = os.path.join(d, 'f%d.gcode' % len(os.listdir(d)))
+            with open(p, 'wb') as f:
+                f.write(contenuto)
+            return p
+        corpo = b'G1 X1 Y1\n' * 50000
+        # Orca 2.5 per oggetto: torre vera nel corpo del file
+        self.assertTrue(rc.file_ha_torre(file(corpo + b'; CP TOOLCHANGE START\n' + corpo)))
+        self.assertTrue(rc.file_ha_torre(file(corpo + b';TYPE:Prime tower\n')))
+        # interruttore acceso ma nessuna torre generata
+        self.assertFalse(rc.file_ha_torre(file(corpo + b'; enable_prime_tower = 1\n')))
+        # segno a cavallo tra due blocchi di lettura
+        segno = b'; WIPE_TOWER_START'
+        self.assertTrue(rc.file_ha_torre(
+            file(b'x' * (100 - 5) + segno + b'\n'), blocco=100))
+        self.assertIsNone(rc.file_ha_torre(os.path.join(d, 'non_esiste.gcode')))
 
     def test_materiali(self):
         t = rc.leggi_materiali("DEFAULT:220, pla:220,\n ASA:250")
