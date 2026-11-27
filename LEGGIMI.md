@@ -1,6 +1,6 @@
 # Creator Turbo – plugin OpenCreator
 
-Versione 0.5.14 (27/11/2026). **Installato sulla Creator 5 Pro il 05/11/2026**: provati in stampa limiti di
+Versione 0.5.15 (27/11/2026). **Installato sulla Creator 5 Pro il 05/11/2026**: provati in stampa limiti di
 temperatura, cambio testina più dolce, attesa piatto, torre riconosciuta dal file, tempi. Le funzioni spente
 (carico, tabelle Z, taratura ugello, mesh di riserva) sono controllate solo a secco: 46 prove simulate, macro
 generate con lo stesso motore di Kalico.
@@ -54,7 +54,7 @@ Limiti di temperatura applicati subito: ugelli 320 °C, piatto 125 °C, camera 7
 - `RC_TARA_Z TEMP=60 [TOOL=0] [HOTEND=220]` → baby-step mentre stampa il quadrato → `RC_TARA_Z_QUADRATO` (ne stampa un altro a fianco) → `RC_TARA_Z_SALVA` / `RC_TARA_Z_ANNULLA`. `RC_TABELLA_Z [CANCELLA=60|TUTTO]`.
 - `RC_TARA_UGELLO TOOL=n BUILDPLATE_REMOVED=1` (oppure `TOOLS=0,2` o `TOOLS=ALL`, una testina dopo l'altra; si rifà solo per la testina a cui cambi l'ugello, o quando a inizio stampa compare il promemoria dopo 500 ore di stampa di quella testina) – filamento tolto (consigliato), homing, piatto spento e tolto, punta pulita: tocchi sul piattello a freddo → 300 → 260 → 220 °C → freddo (dal più caldo: una sola salita, raffreddamento finale più breve); in mezzo interpolazione. Si scarta da sola se i tocchi non tornano. Valori oltre ±0,15 mm rifiutati (anche per il piatto). `RC_TABELLA_Z CANCELLA_UGELLO=1`.
 - `TARA_UGELLO_1…TARA_UGELLO_4`, `TARA_UGELLO_TUTTE` – **procedura guidata a finestre** (Fluidd: Macro; schermo: Console → Macro): avvisa se c'è filamento, fa l'homing con il piatto montato, poi chiede di togliere il piatto, alla fine dice l'esito e ricorda di rimontarlo. La prima volta da Fluidd, per leggere i messaggi e avere l'arresto di emergenza a portata.
-- `RC_MESH_BASE BED=60` – mesh completa a piatto stabile salvata come `rc_base_60` (poi `SAVE_CONFIG`). Si puo' fare a piu' temperature (`BED=110` → `rc_base_110`). Con `riserva_mesh` acceso e il **livellamento spento** (interruttore bed_leveling), ogni stampa carica la mesh salvata con la temperatura piu' vicina a quella del piatto, senza misurare.
+- `RC_MESH_BASE BED=60` – mesh completa a piatto stabile salvata come `rc_base_60` (poi `SAVE_CONFIG`). Si puo' fare a piu' temperature (`BED=110` → `rc_base_110`). Con `riserva_mesh` acceso e il **livellamento spento** (interruttore bed_leveling), ogni stampa carica la mesh salvata con la temperatura piu' vicina a quella del piatto, senza misurare. Funziona anche senza un profilo `default`: OpenCreator in quel caso non caricherebbe niente, e il plugin carica la mesh salvata subito dopo il punto in cui OpenCreator decide (`_OC_START_CHECK`).
 - `RC_PROVA_SONDA` – 10 letture al centro: dice se si può passare a 1 tocco per punto.
 - `RC_PROVA_PULIZIA [TESTINA=1] [PASSATE=] [DX=] [Z=]` – a freddo, porta la testina sul tergino davanti a destra (X 264, Y 2, Z `pulizia_z`). `Z=` prova un'altezza diversa senza reinstallare: limitato tra 1,0 e 5 mm (rete di sicurezza contro uno zero battuto per sbaglio), e il messaggio dice la quota **usata davvero** oltre a quella chiesta. Provato sulla macchina il 13/11/2026: 1,96 e 1,8 alti, 1,5 sfrega poco. `pulizia_z` e' a **1,3**. Trovata l'altezza buona, va messa in `pulizia_z`.
 - `RC_TORRE ATTIVA=1|0|AUTO` – forza la torre per la stampa in corso.

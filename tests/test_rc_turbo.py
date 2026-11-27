@@ -484,6 +484,34 @@ class MeshSalvata(unittest.TestCase):
         self.assertIsNone(rc.scegli_profilo({'rc_base_x': 1}, 'rc_base', 60))
 
 
+class MeshSalvataLivellamentoSpento(unittest.TestCase):
+    def prova(self, profili, attivo='', pulita=True, partenza=True, riserva=True):
+        turbo = make({'riserva_mesh': riserva})[0]
+        bm = mock.Mock()
+        bm.get_status.return_value = {'profile_name': attivo, 'profiles': profili}
+        vecchio_lookup = turbo.printer.lookup_object.side_effect
+        turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: bm if n == 'bed_mesh' else vecchio_lookup(n, d))
+        turbo.in_partenza, turbo.mesh_pulita = partenza, pulita
+        turbo.piatto_stampa = 45.
+        turbo.gcode.run_script_from_command.reset_mock()
+        turbo._attorno_controllo_partenza(lambda g: None, mock.Mock())
+        return [c.args[0] for c in turbo.gcode.run_script_from_command.call_args_list]
+
+    def test_carica_quella_salvata(self):
+        self.assertEqual(self.prova({'rc_base_60': 1, 'rc_base_110': 1}),
+                         ['BED_MESH_PROFILE LOAD=rc_base_60'])
+
+    def test_non_tocca_se_gia_attiva_o_fuori_partenza(self):
+        self.assertEqual(self.prova({'rc_base_60': 1}, attivo='adaptive-1'), [])
+        self.assertEqual(self.prova({'rc_base_60': 1}, pulita=False), [])
+        self.assertEqual(self.prova({'rc_base_60': 1}, partenza=False), [])
+        self.assertEqual(self.prova({'rc_base_60': 1}, riserva=False), [])
+
+    def test_nessuna_salvata(self):
+        self.assertEqual(self.prova({}), [])
+
+
 class MeshCompleta(unittest.TestCase):
     def prova(self, valori, params, partenza=True):
         turbo = make(valori)[0]

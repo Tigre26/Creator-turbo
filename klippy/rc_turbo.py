@@ -331,6 +331,9 @@ class RCTurbo:
         self._aggancia('C5_TOOL_SELECT', self._attorno_cambio)
         self._aggancia('C5_PRINT_STOP', self._attorno_fine)
         self._aggancia('BED_MESH_PROFILE', self._attorno_profilo_mesh)
+        if self.riserva_mesh:
+            self._aggancia('BED_MESH_CLEAR', self._attorno_mesh_pulita)
+            self._aggancia('_OC_START_CHECK', self._attorno_controllo_partenza)
         self._aggancia('C5_LOAD_FILAMENT', self._attorno_carico_oc)
         self._aggancia('C5_AUTO_NOZZLE_Z', self._attorno_z_testina)
         self._aggancia('C5_PRINT_Z_PLAN', self._attorno_piano_z)
@@ -737,6 +740,7 @@ class RCTurbo:
         except ValueError:
             self.piatto_stampa = 0.
         self.temp_testine = {}
+        self.mesh_pulita = False
         self.ripresa = 0.
         self.riprese_fatte = 0
         self.mesh_fatta = False
@@ -921,6 +925,36 @@ class RCTurbo:
         self.inizio_stampa = None
         self.pronte = set()
         self.torre_forzata = None
+
+    def _attorno_mesh_pulita(self, vecchio, gcmd):
+        vecchio(gcmd)
+        if self.in_partenza:
+            self.mesh_pulita = True
+
+    def _attorno_controllo_partenza(self, vecchio, gcmd):
+        # OpenCreator con il livellamento spento carica 'default' solo se
+        # esiste: con solo le mesh rc_base_<temp> non caricherebbe niente e la
+        # stampa (linea di innesco compresa) partirebbe senza compensazione.
+        # Il controllo dopo BED_MESH_CLEAR e' il primo punto utile: se a quel
+        # punto non c'e' una mesh attiva, si carica quella salvata.
+        vecchio(gcmd)
+        if not (self.riserva_mesh and self.in_partenza and self.mesh_pulita):
+            return
+        self.mesh_pulita = False
+        bm = self.printer.lookup_object('bed_mesh', None)
+        if bm is None:
+            return
+        stato = bm.get_status(self._ora())
+        if stato.get('profile_name'):
+            return
+        scelto = scegli_profilo(stato.get('profiles', {}), self.mesh_riserva,
+                                getattr(self, 'piatto_stampa', 0.))
+        if scelto is None:
+            self._info('ATTENZIONE: livellamento spento e nessuna mesh salvata:'
+                       ' stampa senza compensazione del piatto')
+            return
+        self._info('livellamento spento: carico la mesh salvata "%s"' % scelto)
+        self.gcode.run_script_from_command('BED_MESH_PROFILE LOAD=%s' % scelto)
 
     def _attorno_profilo_mesh(self, vecchio, gcmd):
         if (self.riserva_mesh and self.in_partenza
