@@ -468,6 +468,22 @@ class AttesaDock(unittest.TestCase):
             ['ASA', 'PETG', 'PLA', 'PLA'])
 
 
+class MeshSalvata(unittest.TestCase):
+    def test_scelta_per_temperatura(self):
+        prof = {'default': 1, 'rc_base_60': 1, 'rc_base_110': 1}
+        self.assertEqual(rc.scegli_profilo(prof, 'rc_base', 45), 'rc_base_60')
+        self.assertEqual(rc.scegli_profilo(prof, 'rc_base', 100), 'rc_base_110')
+        self.assertEqual(rc.scegli_profilo(prof, 'rc_base', 85), 'rc_base_60')
+        self.assertEqual(rc.scegli_profilo(prof, 'rc_base', 0), 'rc_base_60')
+
+    def test_vecchio_nome_e_niente(self):
+        self.assertEqual(rc.scegli_profilo({'rc_base': 1}, 'rc_base', 60), 'rc_base')
+        self.assertEqual(rc.scegli_profilo({'rc_base': 1, 'rc_base_110': 1},
+                                           'rc_base', 60), 'rc_base_110')
+        self.assertIsNone(rc.scegli_profilo({'default': 1}, 'rc_base', 60))
+        self.assertIsNone(rc.scegli_profilo({'rc_base_x': 1}, 'rc_base', 60))
+
+
 class MeshCompleta(unittest.TestCase):
     def prova(self, valori, params, partenza=True):
         turbo = make(valori)[0]

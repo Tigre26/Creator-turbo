@@ -72,6 +72,24 @@ def torre_da_testo(testo):
     return trovato
 
 
+def scegli_profilo(profili, base, temp_piatto):
+    """Profilo di mesh salvato da caricare. RC_MESH_BASE salva 'base_60',
+    'base_110'... (una per temperatura del piatto): si prende quello con la
+    temperatura piu' vicina a quella della stampa. 'base' senza numero
+    (vecchio nome) va bene se non ce ne sono altri. None se non c'e' niente."""
+    numerati = {}
+    for nome in profili:
+        m = re.match(r'^%s_(\d+)$' % re.escape(base), nome)
+        if m:
+            numerati[nome] = float(m.group(1))
+    if numerati:
+        if temp_piatto and temp_piatto > 0:
+            return min(numerati, key=lambda n: (abs(numerati[n] - temp_piatto),
+                                                 numerati[n]))
+        return min(numerati, key=lambda n: numerati[n])
+    return base if base in profili else None
+
+
 SEGNI_TORRE = (b'; WIPE_TOWER_START', b';TYPE:Prime tower',
                b'; CP TOOLCHANGE START')
 
@@ -714,6 +732,10 @@ class RCTurbo:
         p = self._parametri(gcmd)
         tool = int(p.get('TOOL', '0') or 0)
         hotend = float(p.get('HOTEND', '0') or 0)
+        try:
+            self.piatto_stampa = float(p.get('BED', '0') or 0)
+        except ValueError:
+            self.piatto_stampa = 0.
         self.temp_testine = {}
         self.ripresa = 0.
         self.riprese_fatte = 0
@@ -906,11 +928,13 @@ class RCTurbo:
             bm = self.printer.lookup_object('bed_mesh', None)
             profili = bm.get_status(self._ora()).get('profiles', {}) \
                 if bm is not None else {}
-            if self.mesh_riserva in profili:
-                self._info('livellamento spento: carico la mesh base "%s"'
-                           % self.mesh_riserva)
+            scelto = scegli_profilo(profili, self.mesh_riserva,
+                                    getattr(self, 'piatto_stampa', 0.))
+            if scelto is not None:
+                self._info('livellamento spento: carico la mesh salvata "%s"'
+                           % scelto)
                 self.gcode.run_script_from_command(
-                    'BED_MESH_PROFILE LOAD=%s' % self.mesh_riserva)
+                    'BED_MESH_PROFILE LOAD=%s' % scelto)
                 return
             self._info('mesh base "%s" assente: carico "default"'
                        % self.mesh_riserva)
