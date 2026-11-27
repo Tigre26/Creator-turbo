@@ -468,6 +468,48 @@ class AttesaDock(unittest.TestCase):
             ['ASA', 'PETG', 'PLA', 'PLA'])
 
 
+class MeshCompleta(unittest.TestCase):
+    def prova(self, valori, params, partenza=True):
+        turbo = make(valori)[0]
+        turbo.in_partenza = partenza
+        turbo._solo_tempo = lambda nome: (lambda f, g: f(g))
+
+        class Cmd:
+            def __init__(self, riga, p):
+                self.riga, self.p = riga, p
+            def get_command_parameters(self):
+                return self.p
+        turbo.gcode.create_gcode_command.side_effect = (
+            lambda c, riga, p: Cmd(riga, p))
+        visto = []
+        turbo._attorno_mesh(lambda g: visto.append(g),
+                            Cmd('BED_MESH_CALIBRATE', dict(params)))
+        return visto[0]
+
+    def test_spenta_non_tocca(self):
+        g = self.prova({}, {'ADAPTIVE': '1'})
+        self.assertEqual(g.p, {'ADAPTIVE': '1'})
+
+    def test_accesa_tutto_il_piatto(self):
+        g = self.prova({'mesh_completa': True}, {'ADAPTIVE': '1'})
+        self.assertEqual(g.p['PROBE_COUNT'], '5,5')
+        self.assertEqual(g.p['ADAPTIVE'], '1')      # non salva il profilo
+        self.assertEqual(g.p['ADAPTIVE_MARGIN'], '1000')
+        self.assertIn('PROBE_COUNT=5,5', g.riga)    # rawparams per la macro OC
+        self.assertIn('ADAPTIVE_MARGIN=1000', g.riga)
+
+    def test_solo_in_partenza_e_solo_adattiva(self):
+        g = self.prova({'mesh_completa': True}, {'ADAPTIVE': '1'}, partenza=False)
+        self.assertNotIn('PROBE_COUNT', g.p)
+        g = self.prova({'mesh_completa': True}, {'PROFILE': 'rc_base'})
+        self.assertEqual(g.p, {'PROFILE': 'rc_base'})
+
+    def test_punti(self):
+        g = self.prova({'mesh_completa': True, 'mesh_completa_punti': 6},
+                       {'ADAPTIVE': '1'})
+        self.assertEqual(g.p['PROBE_COUNT'], '6,6')
+
+
 class RipresaCambio(unittest.TestCase):
     def setUp(self):
         self.turbo = make({'ripresa_cambio': True})[0]

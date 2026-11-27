@@ -159,6 +159,12 @@ class RCTurbo:
         self.tempi = config.getboolean('tempi', True)
         self.preriscaldo_partenza = config.getboolean('preriscaldo_partenza',
                                                       False)
+        # Mesh di tutto il piatto a ogni stampa invece di quella adattiva:
+        # copre anche torre e linea di innesco, che con il piatto inclinato
+        # fuori dalla zona del pezzo vengono schiacciate o arate.
+        self.mesh_completa = config.getboolean('mesh_completa', False)
+        self.mesh_completa_punti = config.getint('mesh_completa_punti', 5,
+                                                 minval=4, maxval=10)
         self.preriscaldo_temp = config.getfloat('preriscaldo_partenza_temp',
                                                 150., minval=100.,
                                                 maxval=180.)
@@ -398,7 +404,29 @@ class RCTurbo:
         except Exception:
             logging.exception('rc_turbo: scrittura tempi')
 
+    def _comando_mesh_completa(self, gcmd):
+        # Resta ADAPTIVE=1, cosi' Klipper non salva il profilo (niente
+        # SAVE_CONFIG in sospeso e il profilo 'default' non viene toccato),
+        # ma con un margine enorme l'area si allarga fino ai limiti di
+        # [bed_mesh] (tutto il piatto) e PROBE_COUNT fissa i punti.
+        p = dict(gcmd.get_command_parameters())
+        for k in ('ADAPTIVE_MARGIN', 'PROBE_COUNT', 'MESH_MIN', 'MESH_MAX'):
+            p.pop(k, None)
+        n = self.mesh_completa_punti
+        p['ADAPTIVE'] = '1'
+        p['ADAPTIVE_MARGIN'] = '1000'
+        p['PROBE_COUNT'] = '%d,%d' % (n, n)
+        riga = 'BED_MESH_CALIBRATE ' + ' '.join(
+            '%s=%s' % (k, v) for k, v in p.items())
+        return self.gcode.create_gcode_command('BED_MESH_CALIBRATE', riga, p)
+
     def _attorno_mesh(self, vecchio, gcmd):
+        adattiva = str(gcmd.get_command_parameters().get(
+            'ADAPTIVE', '0')).strip() not in ('', '0')
+        if self.mesh_completa and self.in_partenza and adattiva:
+            n = self.mesh_completa_punti
+            self._info('mesh di tutto il piatto %dx%d (mesh_completa)' % (n, n))
+            gcmd = self._comando_mesh_completa(gcmd)
         try:
             self._solo_tempo('mesh')(vecchio, gcmd)
         finally:
