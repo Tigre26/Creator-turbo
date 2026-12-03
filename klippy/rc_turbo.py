@@ -167,6 +167,12 @@ class RCTurbo:
         self.riprese_fatte = 0
         self.pulizia_cambio_z_max = config.getfloat('pulizia_cambio_z_max',
                                                     120., minval=0.)
+        # Senza torre: spurgo nello scivolo a ogni cambio, ma la passata sul
+        # silicone (Z ~1,3: il piatto risale fin quasi all'ugello) solo finche'
+        # il pezzo e' basso. Sopra: piu' tempo e rischio che un pezzo alto
+        # vicino al bordo davanti tocchi la traversa.
+        self.spurgo_pulizia_z_max = config.getfloat('spurgo_pulizia_z_max',
+                                                    20., minval=0.)
         self.tabella_z_piatto = config.getboolean('tabella_z_piatto', False)
         # Al posto del -0,08 fisso di OpenCreator con piatto >= 100 C
         # (negativo = ugello piu' vicino). Vuoto = come OpenCreator.
@@ -838,14 +844,22 @@ class RCTurbo:
         self.pronte.add(tool)
         if lunghezza <= 0.:
             return
-        self._info('testina %d %s: spurgo %.0f mm + pulizia' % (tool + 1, motivo,
-                                                        lunghezza))
+        gm = self.printer.lookup_object('gcode_move', None)
+        z = gm.get_status(self._ora())['gcode_position'][2] if gm else 0.
+        pulisci = z <= self.spurgo_pulizia_z_max
+        if pulisci:
+            dopo = '+ pulizia'
+        else:
+            dopo = '(niente silicone: Z %.0f > %.0f)' % (
+                z, self.spurgo_pulizia_z_max)
+        self._info('testina %d %s: spurgo %.0f mm %s' % (
+            tool + 1, motivo, lunghezza, dopo))
         self.in_cambio = True
         inizio = self._ora()
         try:
             self.gcode.run_script_from_command(
-                '_RC_SPURGO_CAMBIO T=%d LENGTH=%.1f TEMP=%.1f'
-                % (tool, lunghezza, self._temp_stampa(tool)))
+                '_RC_SPURGO_CAMBIO T=%d LENGTH=%.1f TEMP=%.1f PULISCI=%d'
+                % (tool, lunghezza, self._temp_stampa(tool), int(pulisci)))
             self._attendi_movimenti()
         finally:
             self.in_cambio = False

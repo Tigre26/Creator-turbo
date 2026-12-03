@@ -392,6 +392,36 @@ class CambioTestina(unittest.TestCase):
         turbo._attorno_cambio(lambda x: None, g(3))     # di nuovo la stessa
         self.assertEqual(len(turbo.cambi), 1)
 
+    def prova_senza_torre(self, z, pronta=True):
+        turbo, reactor, h, applied, gcode = make({'tempi': False})
+        turbo._stato_stampa = lambda: 'printing'
+        turbo._temp_stampa = lambda t: 215.
+        turbo.torre_file, turbo.torre_forzata = False, None
+        turbo.ultima_testina = 0
+        turbo.pronte = {0, 2} if pronta else {0}
+        gm = mock.Mock()
+        gm.get_status.return_value = {'gcode_position': [0., 0., z, 0.]}
+        turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: gm if n == 'gcode_move' else mock.Mock())
+        gcode.run_script_from_command.reset_mock()
+        m = mock.Mock()
+        m.get_int.side_effect = lambda k, d=None, **kw: 2
+        turbo._attorno_cambio(lambda x: None, m)
+        return [c[0][0] for c in gcode.run_script_from_command.call_args_list]
+
+    def test_senza_torre_silicone_solo_se_basso(self):
+        # Z bassa: scivolo + silicone
+        self.assertEqual(self.prova_senza_torre(5.),
+                         ['_RC_SPURGO_CAMBIO T=2 LENGTH=12.0 TEMP=215.0 PULISCI=1'])
+        self.assertEqual(self.prova_senza_torre(20.),
+                         ['_RC_SPURGO_CAMBIO T=2 LENGTH=12.0 TEMP=215.0 PULISCI=1'])
+        # pezzo alto: solo scivolo, il piatto non risale al silicone
+        self.assertEqual(self.prova_senza_torre(60.),
+                         ['_RC_SPURGO_CAMBIO T=2 LENGTH=12.0 TEMP=215.0 PULISCI=0'])
+        # prima presa in alto: 25 mm, sempre senza silicone
+        self.assertEqual(self.prova_senza_torre(60., pronta=False),
+                         ['_RC_SPURGO_CAMBIO T=2 LENGTH=25.0 TEMP=215.0 PULISCI=0'])
+
     def prova_torre(self, z, attiva=True):
         turbo, reactor, h, applied, gcode = make(
             {'tempi': False, 'pulizia_cambio': attiva})
@@ -920,6 +950,16 @@ class Macro(unittest.TestCase):
         self.assertEqual(turbo._temp_preriscaldo('extruder', 265.), 265.)
         turbo.mesh_fatta = True
         self.assertEqual(turbo._temp_preriscaldo('extruder', 100.), 100.)
+
+    def test_spurgo_senza_torre_silicone_a_richiesta(self):
+        base = {'T': '1', 'LENGTH': '12', 'TEMP': '215'}
+        con = self.render('_RC_SPURGO_CAMBIO', dict(base, PULISCI='1'))
+        senza = self.render('_RC_SPURGO_CAMBIO', dict(base, PULISCI='0'))
+        vecchio = self.render('_RC_SPURGO_CAMBIO', base)
+        self.assertIn('_RC_PULISCI', con)
+        self.assertIn('_RC_PULISCI', vecchio)      # default come prima
+        self.assertNotIn('_RC_PULISCI', senza)
+        self.assertIn('C5_TOOL_PURGE LENGTH=12.0', senza)  # lo spurgo resta
 
     def test_pulisci_non_scende_in_stampa(self):
         out = self.render('_RC_PULISCI', {})
