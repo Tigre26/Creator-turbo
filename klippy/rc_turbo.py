@@ -558,10 +558,14 @@ class RCTurbo:
                 n += 1
         return n
 
-    def _set_temperature(self, heater, temp, wait=False):
+    def _set_temperature(self, heater, temp, wait=False, *args, **kwargs):
+        # Kalico dal 03/12/2026 passa anche gcmd (set_temperature(heater, temp,
+        # wait, gcmd)): tutto quello che arriva in piu' va passato com'e'.
+        def orig(t, w):
+            return self.orig_set_temperature(heater, t, w, *args, **kwargs)
         nome = heater.get_name()
         if nome not in EXTRUDERS:
-            return self.orig_set_temperature(heater, temp, wait)
+            return orig(temp, wait)
         temp = self._temp_preriscaldo(nome, temp)
         temp = self._temp_attesa(heater, temp)
         # Un nuovo comando sostituisce quello in coda per lo stesso ugello
@@ -569,10 +573,10 @@ class RCTurbo:
         attuale, _ = heater.get_temp(self._ora())
         if (temp <= 0. or temp <= attuale + self.banda
                 or self._in_riscaldamento(escluso=heater) < self.max_ugelli):
-            return self.orig_set_temperature(heater, temp, wait)
+            return orig(temp, wait)
         if temp < heater.min_temp or temp > heater.max_temp:
             # Lascia dare l'errore di fuori range a Klipper
-            return self.orig_set_temperature(heater, temp, wait)
+            return orig(temp, wait)
         toolhead = self.printer.lookup_object('toolhead')
         toolhead.register_lookahead_callback(lambda pt: None)
         self.in_coda[nome] = (heater, temp)
@@ -585,7 +589,7 @@ class RCTurbo:
                     return
                 ora = self.reactor.pause(ora + .5)
             if heater.target_temp == temp:
-                self.orig_set_temperature(heater, temp, True)
+                orig(temp, True)
 
     def _tick_coda(self, eventtime):
         if self.in_coda and not self.printer.is_shutdown():

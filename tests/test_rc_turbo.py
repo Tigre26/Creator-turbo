@@ -92,8 +92,10 @@ def make(values=None, cartella=None):
                                                    max_power=.8)
     applied = []
 
-    def orig_set(heater, temp, wait=False):
+    # firma di Kalico dal 03/12/2026: anche gcmd
+    def orig_set(heater, temp, wait=False, gcmd=None):
         applied.append((heater.name, temp, wait))
+        heaters.ultimo_gcmd = gcmd
         heater.set_temp(temp)
     heaters.set_temperature = orig_set
     configfile = mock.Mock()
@@ -111,6 +113,24 @@ def make(values=None, cartella=None):
     turbo = rc.load_config(FakeConfig(printer, values))
     turbo._pronto()
     return turbo, reactor, heaters.heaters, applied, gcode
+
+
+class FirmaKalico(unittest.TestCase):
+    def test_gcmd_passato_al_piatto_e_agli_ugelli(self):
+        # M140 su Kalico nuovo: set_temperature(heater, temp, wait, gcmd).
+        # La 0.5.17 non lo accettava: "Internal error on command M140".
+        turbo, reactor, h, applied, gcode = make()
+        piatto = FakeHeater('heater_bed')
+        gcmd = object()
+        turbo.pheaters.set_temperature(piatto, 60., False, gcmd)
+        self.assertEqual(applied[-1], ('heater_bed', 60., False))
+        self.assertIs(turbo.pheaters.ultimo_gcmd, gcmd)
+        turbo.pheaters.set_temperature(h['extruder'], 200., False, gcmd)
+        self.assertEqual(applied[-1], ('extruder', 200., False))
+        self.assertIs(turbo.pheaters.ultimo_gcmd, gcmd)
+        # e la firma vecchia continua ad andare
+        turbo.pheaters.set_temperature(piatto, 0.)
+        self.assertEqual(applied[-1], ('heater_bed', 0., False))
 
 
 class Funzioni(unittest.TestCase):
