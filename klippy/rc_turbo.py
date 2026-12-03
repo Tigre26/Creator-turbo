@@ -173,6 +173,8 @@ class RCTurbo:
         # vicino al bordo davanti tocchi la traversa.
         self.spurgo_pulizia_z_max = config.getfloat('spurgo_pulizia_z_max',
                                                     20., minval=0.)
+        self.spurgo_recupero_mm = config.getfloat('spurgo_recupero_mm', 5.,
+                                                  minval=0., maxval=10.)
         self.tabella_z_piatto = config.getboolean('tabella_z_piatto', False)
         # Al posto del -0,08 fisso di OpenCreator con piatto >= 100 C
         # (negativo = ugello piu' vicino). Vuoto = come OpenCreator.
@@ -347,7 +349,7 @@ class RCTurbo:
         self._aggancia('C5_HOME_FOR_PRINT', self._attorno_homing)
         self._aggancia('C5_LOWER_BED', self._attorno_piatto_giu)
         self._aggancia('BED_MESH_CALIBRATE', self._attorno_mesh)
-        if self.ripresa_cambio:
+        if self.ripresa_cambio or self.spurgo_prima_presa:
             self._aggancia('G1', self._attorno_g1)
         for nome, etichetta in (('LINE_PURGE', 'linea di innesco'),
                                 ('C5_TOOL_PURGE', 'spurgo')):
@@ -867,6 +869,9 @@ class RCTurbo:
             self._attendi_movimenti()
         finally:
             self.in_cambio = False
+        # Lo spurgo lascia il filamento ritratto: lo rimette la prima ripresa
+        # di Orca, gia' sul pezzo (niente goccia nel viaggio di ritorno)
+        self.ripresa = self.spurgo_recupero_mm + self._extra_ripresa(tool)
         if self.tempi:
             self._registra_tempo('spurgo testina %d (%s)' % (tool + 1, motivo),
                                  self._ora() - inizio)

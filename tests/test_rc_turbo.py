@@ -442,6 +442,19 @@ class CambioTestina(unittest.TestCase):
         self.assertEqual(self.prova_senza_torre(60., pronta=False),
                          ['_RC_SPURGO_CAMBIO T=2 LENGTH=25.0 TEMP=215.0 PULISCI=0'])
 
+    def test_senza_torre_rimette_i_5_mm_alla_ripresa(self):
+        turbo, reactor, h, applied, gcode = make({'tempi': False})
+        turbo._stato_stampa = lambda: 'printing'
+        turbo._temp_stampa = lambda t: 215.
+        turbo.torre_file, turbo.torre_forzata = False, None
+        turbo.ultima_testina, turbo.pronte = 0, {0, 2}
+        turbo.materiali_file = ['PLA', 'PLA', 'PETG', 'PLA']
+        m = mock.Mock()
+        m.get_int.side_effect = lambda k, d=None, **kw: 2
+        turbo._attorno_cambio(lambda x: None, m)
+        # 5 mm ritratti da C5_TOOL_PURGE + 0,5 del PETG
+        self.assertAlmostEqual(turbo.ripresa, 5.5)
+
     def prova_torre(self, z, attiva=True):
         turbo, reactor, h, applied, gcode = make(
             {'tempi': False, 'pulizia_cambio': attiva})
@@ -980,6 +993,9 @@ class Macro(unittest.TestCase):
         self.assertIn('_RC_PULISCI', vecchio)      # default come prima
         self.assertNotIn('_RC_PULISCI', senza)
         self.assertIn('C5_TOOL_PURGE LENGTH=12.0', senza)  # lo spurgo resta
+        # mai giu' a purge_z (8) a stampa avviata: spurga all'altezza attuale
+        self.assertIn('KEEP_Z=1', senza)
+        self.assertIn('KEEP_Z=1', con)
 
     def test_pulisci_non_scende_in_stampa(self):
         out = self.render('_RC_PULISCI', {})
