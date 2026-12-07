@@ -115,6 +115,40 @@ def make(values=None, cartella=None):
     return turbo, reactor, heaters.heaters, applied, gcode
 
 
+class AlzaPrimaDelCambio(unittest.TestCase):
+    def prova(self, z, tool=2, stato='printing'):
+        turbo, reactor, h, applied, gcode = make({'tempi': False})
+        turbo._stato_stampa = lambda: stato
+        turbo.spurgo_prima_presa = False
+        turbo.ultima_testina = 0
+        th = mock.Mock()
+        th.get_position.return_value = [100., 100., z, 0.]
+        th.get_status.return_value = {'axis_maximum': [300., 300., 300., 0.]}
+        turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: th if n == 'toolhead' else mock.Mock())
+        ordine = []
+        gcode.run_script_from_command.side_effect = (
+            lambda sc: ordine.append(sc))
+        m = mock.Mock()
+        m.get_int.side_effect = lambda k, d=None, **kw: tool
+        turbo._attorno_cambio(lambda x: ordine.append('CAMBIO'), m)
+        return ordine
+
+    def test_sale_prima_di_andare_al_dock(self):
+        o = self.prova(62.)
+        self.assertEqual(o[-1], 'CAMBIO')
+        self.assertIn('G1 Z2.00 F600', o[0])
+        self.assertIn('RESTORE_GCODE_STATE NAME=rc_alza_cambio MOVE=0', o[0])
+
+    def test_non_sfora_il_massimo(self):
+        self.assertIn('G1 Z1.00 F600', self.prova(298.)[0])
+        self.assertEqual(self.prova(299.5), ['CAMBIO'])
+
+    def test_niente_se_stessa_testina_o_fuori_stampa(self):
+        self.assertEqual(self.prova(62., tool=0), ['CAMBIO'])
+        self.assertEqual(self.prova(62., stato='standby'), ['CAMBIO'])
+
+
 class FirmaKalico(unittest.TestCase):
     def test_gcmd_passato_al_piatto_e_agli_ugelli(self):
         # M140 su Kalico nuovo: set_temperature(heater, temp, wait, gcmd).

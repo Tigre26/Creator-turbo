@@ -175,6 +175,12 @@ class RCTurbo:
                                                     20., minval=0.)
         self.spurgo_recupero_mm = config.getfloat('spurgo_recupero_mm', 5.,
                                                   minval=0., maxval=10.)
+        # OpenCreator al cambio va verso il dock all'altezza dello strato
+        # (alza solo sotto i 10 mm) e AFC alza 0,4 mm solo al ritorno: sopra
+        # una torre alta l'ugello prende di lato i grumi del bordo e la butta
+        # giu'. Prima del cambio si alza di questo (AFC poi riporta giu').
+        self.sollevamento_cambio_mm = config.getfloat(
+            'sollevamento_cambio_mm', 2., minval=0., maxval=5.)
         self.tabella_z_piatto = config.getboolean('tabella_z_piatto', False)
         # Al posto del -0,08 fisso di OpenCreator con piatto >= 100 C
         # (negativo = ugello piu' vicino). Vuoto = come OpenCreator.
@@ -812,6 +818,30 @@ class RCTurbo:
             return h.target_temp
         return max(self.temp_testine.values() or [220.]) or 220.
 
+    def _alza_prima_del_cambio(self):
+        alza = self.sollevamento_cambio_mm
+        if alza <= 0.:
+            return
+        th = self.printer.lookup_object('toolhead', None)
+        if th is None:
+            return
+        try:
+            st = th.get_status(self._ora())
+            z = th.get_position()[2]
+            z_max = st['axis_maximum'][2]
+        except Exception:
+            return
+        alza = min(alza, z_max - 1. - z)
+        if alza <= 0.05:
+            return
+        # Dentro il cambio di AFC (dopo save_pos): restore_pos rimette la Z
+        # salvata, quindi qui basta salire.
+        self.gcode.run_script_from_command(
+            'SAVE_GCODE_STATE NAME=rc_alza_cambio\n'
+            'G91\n'
+            'G1 Z%.2f F600\n'
+            'RESTORE_GCODE_STATE NAME=rc_alza_cambio MOVE=0' % alza)
+
     def _attorno_cambio(self, vecchio, gcmd):
         tool = gcmd.get_int('T', None)
         in_stampa = (self._stato_stampa() == 'printing'
@@ -822,6 +852,8 @@ class RCTurbo:
         # OpenCreator richiama anche la testina gia' montata (inizio stampa,
         # primo layer): non e' un cambio, niente tempo ne' spurgo.
         stessa = tool is not None and tool == self.ultima_testina
+        if in_stampa and tool is not None and not stessa:
+            self._alza_prima_del_cambio()
         vecchio(gcmd)
         if tool is not None:
             self.ultima_testina = tool
