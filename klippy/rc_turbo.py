@@ -161,8 +161,8 @@ class RCTurbo:
         self.ripresa_extra = leggi_materiali(config.get(
             'ripresa_extra', 'PETG:0.5'))
         for k, v in self.ripresa_extra.items():
-            if not 0. <= v <= 2.:
-                raise config.error('ripresa_extra %s: tra 0 e 2 mm' % k)
+            if not -2. <= v <= 2.:
+                raise config.error('ripresa_extra %s: tra -2 e 2 mm' % k)
         self.ripresa = 0.
         self.riprese_fatte = 0
         self.pulizia_cambio_z_max = config.getfloat('pulizia_cambio_z_max',
@@ -903,7 +903,10 @@ class RCTurbo:
             self.in_cambio = False
         # Lo spurgo lascia il filamento ritratto: lo rimette la prima ripresa
         # di Orca, gia' sul pezzo (niente goccia nel viaggio di ritorno)
-        self.ripresa = self.spurgo_recupero_mm + self._extra_ripresa(tool)
+        # Il meno (PLA -0,8) e' per la ripresa da ferma sulla torre dopo il
+        # dock; qui lo spurgo ha gia' riempito l'ugello: solo i mm in piu'.
+        self.ripresa = self.spurgo_recupero_mm + max(
+            0., self._extra_ripresa(tool))
         if self.tempi:
             self._registra_tempo('spurgo testina %d (%s)' % (tool + 1, motivo),
                                  self._ora() - inizio)
@@ -933,7 +936,7 @@ class RCTurbo:
                 if (e > 0. and solo_e
                         and gm is not None
                         and getattr(gm, 'absolute_extrude', True) is False):
-                    p['E'] = '%.5f' % (e + extra)
+                    p['E'] = '%.5f' % max(0., e + extra)
                     self.riprese_fatte += 1
         return vecchio(gcmd)
 

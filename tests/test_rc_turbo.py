@@ -115,6 +115,35 @@ def make(values=None, cartella=None):
     return turbo, reactor, heaters.heaters, applied, gcode
 
 
+class RipresaMenoPLA(unittest.TestCase):
+    def prova(self, materiale, e, assoluto=False):
+        turbo, reactor, h, applied, gcode = make(
+            {'ripresa_extra': 'PETG:0.5, PLA:-0.8'})
+        turbo.materiali_file = [materiale] * 4
+        turbo.ripresa = turbo._extra_ripresa(1)
+        gm = mock.Mock()
+        gm.absolute_extrude = assoluto
+        turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: gm if n == 'gcode_move' else mock.Mock())
+        g = mock.Mock()
+        p = {'E': e}
+        g.get_command_parameters.return_value = p
+        turbo._attorno_g1(lambda x: None, g)
+        return p['E']
+
+    def test_pla_toglie_0_8(self):
+        self.assertEqual(self.prova('PLA', '3'), '2.20000')
+
+    def test_petg_resta_piu(self):
+        self.assertEqual(self.prova('PETG', '3'), '3.50000')
+
+    def test_mai_negativa(self):
+        self.assertEqual(self.prova('PLA', '0.5'), '0.00000')
+
+    def test_estrusione_assoluta_non_tocca(self):
+        self.assertEqual(self.prova('PLA', '3', assoluto=True), '3')
+
+
 class AlzaPrimaDelCambio(unittest.TestCase):
     def prova(self, z, tool=2, stato='printing'):
         turbo, reactor, h, applied, gcode = make({'tempi': False})
