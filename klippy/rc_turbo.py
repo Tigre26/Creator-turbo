@@ -165,6 +165,17 @@ class RCTurbo:
                 raise config.error('ripresa_extra %s: tra -2 e 2 mm' % k)
         self.ripresa = 0.
         self.riprese_fatte = 0
+        # Con la torre la ripresa di Orca (G1 E3 da ferma nello stesso punto a
+        # ogni cambio) faceva un puntino che cresceva: si rimette invece
+        # durante le prime righe di spurgo, al massimo questi mm di filamento
+        # per mm di riga, con l'ugello che si muove.
+        self.ripresa_in_movimento = config.getboolean('ripresa_in_movimento',
+                                                      True)
+        self.ripresa_per_mm = config.getfloat('ripresa_per_mm', 0.2,
+                                              minval=0.05, maxval=1.)
+        self.ripresa_armata = False
+        self.ripresa_mobile = 0.
+        self.riprese_perse = 0
         self.pulizia_cambio_z_max = config.getfloat('pulizia_cambio_z_max',
                                                     120., minval=0.)
         # Senza torre: spurgo nello scivolo a ogni cambio, ma la passata sul
@@ -761,6 +772,9 @@ class RCTurbo:
         self.mesh_pulita = False
         self.ripresa = 0.
         self.riprese_fatte = 0
+        self.ripresa_armata = False
+        self.ripresa_mobile = 0.
+        self.riprese_perse = 0
         self.mesh_fatta = False
         for i in range(4):
             try:
@@ -858,10 +872,13 @@ class RCTurbo:
         if tool is not None:
             self.ultima_testina = tool
         self.ripresa = 0.
+        self.ripresa_armata = False
+        self._ripresa_mobile_persa()
         if not in_stampa or tool is None or stessa:
             return
         if self.ripresa_cambio and self._torre():
             self.ripresa = self._extra_ripresa(tool)
+            self.ripresa_armata = bool(self.ripresa) or self.ripresa_in_movimento
         if self.tempi:
             self._attendi_movimenti()
             durata = self._ora() - inizio
@@ -907,6 +924,7 @@ class RCTurbo:
         # dock; qui lo spurgo ha gia' riempito l'ugello: solo i mm in piu'.
         self.ripresa = self.spurgo_recupero_mm + max(
             0., self._extra_ripresa(tool))
+        self.ripresa_armata = bool(self.ripresa)
         if self.tempi:
             self._registra_tempo('spurgo testina %d (%s)' % (tool + 1, motivo),
                                  self._ora() - inizio)
@@ -916,28 +934,70 @@ class RCTurbo:
             return 0.
         return self.ripresa_extra.get(self.materiali_file[tool], 0.)
 
+    def _ripresa_mobile_persa(self):
+        if self.ripresa_mobile > 0.:
+            self.riprese_perse += 1
+            logging.info('rc_turbo: ripresa in movimento non finita, '
+                         'restavano %.2f mm', self.ripresa_mobile)
+        self.ripresa_mobile = 0.
+
     def _attorno_g1(self, vecchio, gcmd):
-        # Solo il primo movimento con E dopo un cambio: se e' la ripresa di
-        # Orca (solo E, positiva, estrusione relativa) aggiunge i mm in piu'.
-        # Qualunque altro movimento con E annulla senza toccare niente.
-        if self.ripresa:
-            p = gcmd.get_command_parameters()
-            if 'E' in p:
-                try:
-                    e = float(p['E'])
-                except ValueError:
-                    e = 0.
-                solo_e = not any(k in p for k in ('X', 'Y', 'Z'))
-                if solo_e and e < 0.:
-                    # ritrazione prima della ripresa: si aspetta la ripresa
-                    return vecchio(gcmd)
-                extra, self.ripresa = self.ripresa, 0.
-                gm = self.printer.lookup_object('gcode_move', None)
-                if (e > 0. and solo_e
-                        and gm is not None
-                        and getattr(gm, 'absolute_extrude', True) is False):
-                    p['E'] = '%.5f' % max(0., e + extra)
-                    self.riprese_fatte += 1
+        # Il primo movimento con E dopo un cambio: se e' la ripresa di Orca
+        # (solo E, positiva, estrusione relativa) aggiunge/toglie i mm del
+        # materiale. Con la torre non la fa da ferma: la distribuisce sulle
+        # righe di spurgo che seguono. Qualunque altro movimento con E annulla
+        # senza toccare niente.
+        p = gcmd.get_command_parameters()
+        if 'E' not in p or not (self.ripresa_armata or self.ripresa_mobile):
+            return vecchio(gcmd)
+        try:
+            e = float(p['E'])
+        except ValueError:
+            e = 0.
+        solo_e = not any(k in p for k in ('X', 'Y', 'Z'))
+        gm = self.printer.lookup_object('gcode_move', None)
+        relativa = (gm is not None
+                    and getattr(gm, 'absolute_extrude', True) is False)
+        if self.ripresa_armata:
+            if solo_e and e < 0.:
+                # ritrazione prima della ripresa: si aspetta la ripresa
+                return vecchio(gcmd)
+            extra, self.ripresa = self.ripresa, 0.
+            self.ripresa_armata = False
+            if not (e > 0. and solo_e and relativa):
+                return vecchio(gcmd)
+            totale = max(0., e + extra)
+            self.riprese_fatte += 1
+            if self.ripresa_in_movimento and self._torre():
+                self.ripresa_mobile = totale
+                del p['E']     # resta l'F: e' la velocita' delle righe dopo
+                return vecchio(gcmd)
+            p['E'] = '%.5f' % totale
+            return vecchio(gcmd)
+        # ripresa in movimento in corso
+        if e < 0. or not relativa:
+            # ritrazione (si lascia la torre) o estrusione assoluta: basta
+            self._ripresa_mobile_persa()
+            return vecchio(gcmd)
+        if e > 0. and ('X' in p or 'Y' in p):
+            try:
+                st = gm.get_status(self._ora())['gcode_position']
+                x0, y0 = st[0], st[1]
+                assoluta = getattr(gm, 'absolute_coord', True)
+                dx = float(p.get('X', x0 if assoluta else 0.))
+                dy = float(p.get('Y', y0 if assoluta else 0.))
+                if assoluta:
+                    dx, dy = dx - x0, dy - y0
+                dist = math.hypot(dx, dy)
+            except Exception:
+                dist = 0.
+            if dist > 0.:
+                aggiunta = min(self.ripresa_mobile,
+                               self.ripresa_per_mm * dist)
+                self.ripresa_mobile -= aggiunta
+                if self.ripresa_mobile < 1e-4:
+                    self.ripresa_mobile = 0.
+                p['E'] = '%.5f' % (e + aggiunta)
         return vecchio(gcmd)
 
     def _pulisci_dopo_cambio(self, tool):
@@ -1676,9 +1736,12 @@ class RCTurbo:
             'mesh di riserva: %s ("%s")' % (self.riserva_mesh,
                                             self.mesh_riserva),
             'ripresa dopo il cambio: %s (%s; fatte in questa stampa: %d)' % (
-                self.ripresa_cambio, ', '.join('%s +%g mm' % kv for kv in
+                self.ripresa_cambio, ', '.join('%s %+g mm' % kv for kv in
                                                sorted(self.ripresa_extra.items())),
                 self.riprese_fatte),
+            'ripresa in movimento sulla torre: %s (%g mm per mm di riga; '
+            'non finite: %d)' % (self.ripresa_in_movimento,
+                                 self.ripresa_per_mm, self.riprese_perse),
             'tempi: %s' % self.tempi,
             'temperature massime: ' + massimi,
             'ugelli in coda: %s' % (', '.join(self.in_coda) or 'nessuno'),
@@ -1701,6 +1764,7 @@ class RCTurbo:
             'in_coda': list(self.in_coda),
             'materiali_file': list(self.materiali_file),
             'riprese_fatte': self.riprese_fatte,
+            'riprese_perse': self.riprese_perse,
             'temp_testine': {str(k): v for k, v in self.temp_testine.items()},
         })
         return stato

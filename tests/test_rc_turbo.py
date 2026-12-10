@@ -115,12 +115,72 @@ def make(values=None, cartella=None):
     return turbo, reactor, heaters.heaters, applied, gcode
 
 
+class RipresaInMovimento(unittest.TestCase):
+    def setUp(self):
+        self.turbo = make({'ripresa_cambio': True,
+                           'ripresa_extra': 'PETG:0.5, PLA:-0.8'})[0]
+        self.turbo._torre = lambda: True
+        self.gm = mock.Mock()
+        self.gm.absolute_extrude = False
+        self.gm.absolute_coord = True
+        self.pos = [100., 100., 40., 0.]
+        self.gm.get_status.side_effect = (
+            lambda t: {'gcode_position': list(self.pos)})
+        self.turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: self.gm if n == 'gcode_move' else d)
+        self.turbo.materiali_file = ['PLA'] * 4
+        self.turbo.ripresa = -0.8
+        self.turbo.ripresa_armata = True
+
+    def g1(self, **params):
+        gcmd = mock.Mock()
+        p = {k: str(v) for k, v in params.items()}
+        gcmd.get_command_parameters.return_value = p
+        visti = []
+        self.turbo._attorno_g1(lambda g: visti.append(dict(p)), gcmd)
+        if 'X' in p: self.pos[0] = float(p['X'])
+        if 'Y' in p: self.pos[1] = float(p['Y'])
+        return visti[0]
+
+    def test_niente_da_ferma_e_poi_sulle_righe(self):
+        # G1 E3 F1800 da ferma: resta solo la velocita'
+        self.assertEqual(self.g1(E=3, F=1800), {'F': '1800'})
+        self.assertAlmostEqual(self.turbo.ripresa_mobile, 2.2)
+        self.assertEqual(self.g1(Y=99.5), {'Y': '99.5'})   # spostamento: niente
+        # riga di 10 mm: +2 mm (0,2 per mm)
+        self.assertAlmostEqual(float(self.g1(X=110, E=0.5)['E']), 2.5)
+        # riga di 10 mm: il resto, 0,2
+        self.assertAlmostEqual(float(self.g1(X=100, E=0.5)['E']), 0.7)
+        self.assertEqual(self.turbo.ripresa_mobile, 0.)
+        self.assertEqual(float(self.g1(X=110, E=0.5)['E']), 0.5)
+        self.assertEqual(self.turbo.riprese_fatte, 1)
+        self.assertEqual(self.turbo.riprese_perse, 0)
+
+    def test_ritrazione_prima_di_finire(self):
+        self.g1(E=3, F=1800)
+        self.g1(X=105, E=0.2)                 # +1 mm
+        self.assertEqual(float(self.g1(E=-0.8)['E']), -0.8)
+        self.assertEqual(self.turbo.ripresa_mobile, 0.)
+        self.assertEqual(self.turbo.riprese_perse, 1)
+
+    def test_senza_torre_da_ferma_come_prima(self):
+        self.turbo._torre = lambda: False
+        self.assertAlmostEqual(float(self.g1(E=3)['E']), 2.2)
+        self.assertEqual(self.turbo.ripresa_mobile, 0.)
+
+    def test_spenta(self):
+        self.turbo.ripresa_in_movimento = False
+        self.assertAlmostEqual(float(self.g1(E=3)['E']), 2.2)
+
+
 class RipresaMenoPLA(unittest.TestCase):
     def prova(self, materiale, e, assoluto=False):
         turbo, reactor, h, applied, gcode = make(
             {'ripresa_extra': 'PETG:0.5, PLA:-0.8'})
         turbo.materiali_file = [materiale] * 4
         turbo.ripresa = turbo._extra_ripresa(1)
+        turbo.ripresa_armata = True
+        turbo._torre = lambda: False
         gm = mock.Mock()
         gm.absolute_extrude = assoluto
         turbo.printer.lookup_object.side_effect = (
@@ -689,6 +749,10 @@ class RipresaCambio(unittest.TestCase):
             lambda n, d=None: self.gm if n == 'gcode_move' else d)
         self.turbo.materiali_file = ['PLA', 'PETG', 'PLA', 'PLA']
 
+    def arma(self, v):
+        self.turbo.ripresa = v
+        self.turbo.ripresa_armata = True
+
     def g1(self, **params):
         gcmd = mock.Mock()
         p = {k: str(v) for k, v in params.items()}
@@ -698,23 +762,23 @@ class RipresaCambio(unittest.TestCase):
         return visti[0]
 
     def test_petg_ripresa_piu_lunga_una_volta(self):
-        self.turbo.ripresa = self.turbo._extra_ripresa(1)
+        self.arma(self.turbo._extra_ripresa(1))
         self.assertEqual(float(self.g1(E=2.2, F=1800)['E']), 2.7)
         self.assertEqual(float(self.g1(E=2.2)['E']), 2.2)   # solo la prima
         self.assertEqual(self.turbo.riprese_fatte, 1)
 
     def test_pla_niente(self):
-        self.turbo.ripresa = self.turbo._extra_ripresa(0)
+        self.arma(self.turbo._extra_ripresa(0))
         self.assertEqual(float(self.g1(E=2.2)['E']), 2.2)
 
     def test_non_tocca_movimenti_con_xy_o_assoluti(self):
-        self.turbo.ripresa = 0.5
+        self.arma(0.5)
         self.assertEqual(float(self.g1(X=10, E=0.3)['E']), 0.3)
         self.assertEqual(self.turbo.ripresa, 0.)            # annullata
-        self.turbo.ripresa = 0.5
+        self.arma(0.5)
         self.gm.absolute_extrude = True
         self.assertEqual(float(self.g1(E=2.2)['E']), 2.2)
-        self.turbo.ripresa = 0.5
+        self.arma(0.5)
         self.gm.absolute_extrude = False
         self.assertEqual(float(self.g1(E=-2.2)['E']), -2.2) # ritrazione
         self.assertEqual(float(self.g1(E=3)['E']), 3.5)     # poi la ripresa
