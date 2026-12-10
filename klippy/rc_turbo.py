@@ -176,6 +176,18 @@ class RCTurbo:
         self.ripresa_armata = False
         self.ripresa_mobile = 0.
         self.riprese_perse = 0
+        # Anche la testina che lascia la torre: Orca finisce lo spurgo con
+        # M400 + G1 E-3 da ferma. Con la torre l'M400 di fine spurgo non
+        # ferma e i 3 mm si ritraggono sui movimenti che seguono (spirale di
+        # sollevamento), ritrazione_per_mm mm di filamento per mm di strada.
+        self.ritrazione_in_movimento = config.getboolean(
+            'ritrazione_in_movimento', True)
+        self.ritrazione_per_mm = config.getfloat('ritrazione_per_mm', 1.,
+                                                 minval=0.2, maxval=3.)
+        self.rampa_vista = False
+        self.m400_sospeso = False
+        self.ritrazione_mobile = 0.
+        self.ritrazioni_mobili = 0
         self.pulizia_cambio_z_max = config.getfloat('pulizia_cambio_z_max',
                                                     120., minval=0.)
         # Senza torre: spurgo nello scivolo a ogni cambio, ma la passata sul
@@ -368,6 +380,9 @@ class RCTurbo:
         self._aggancia('BED_MESH_CALIBRATE', self._attorno_mesh)
         if self.ripresa_cambio or self.spurgo_prima_presa:
             self._aggancia('G1', self._attorno_g1)
+            if self.ritrazione_in_movimento:
+                self._aggancia('SET_PRESSURE_ADVANCE', self._attorno_pa)
+                self._aggancia('M400', self._attorno_m400)
         for nome, etichetta in (('LINE_PURGE', 'linea di innesco'),
                                 ('C5_TOOL_PURGE', 'spurgo')):
             self._aggancia(nome, self._solo_tempo(etichetta))
@@ -775,6 +790,10 @@ class RCTurbo:
         self.ripresa_armata = False
         self.ripresa_mobile = 0.
         self.riprese_perse = 0
+        self.rampa_vista = False
+        self.m400_sospeso = False
+        self.ritrazione_mobile = 0.
+        self.ritrazioni_mobili = 0
         self.mesh_fatta = False
         for i in range(4):
             try:
@@ -868,7 +887,10 @@ class RCTurbo:
         stessa = tool is not None and tool == self.ultima_testina
         if in_stampa and tool is not None and not stessa:
             self._alza_prima_del_cambio()
+        self._chiudi_ritrazione()
+        self.rampa_vista = False
         vecchio(gcmd)
+        self.rampa_vista = False
         if tool is not None:
             self.ultima_testina = tool
         self.ripresa = 0.
@@ -934,6 +956,93 @@ class RCTurbo:
             return 0.
         return self.ripresa_extra.get(self.materiali_file[tool], 0.)
 
+    def _in_stampa_con_torre(self):
+        return (self._stato_stampa() == 'printing' and not self.in_partenza
+                and not self.in_cambio and self._torre())
+
+    def _attorno_pa(self, vecchio, gcmd):
+        vecchio(gcmd)
+        # Orca mette il PA a 0 all'inizio della rampa della testina che lascia
+        # la torre: il prossimo M400 e' quello di fine spurgo.
+        p = gcmd.get_command_parameters()
+        try:
+            zero = 'EXTRUDER' not in p and float(p.get('ADVANCE', '1')) == 0.
+        except ValueError:
+            zero = False
+        if zero and self._in_stampa_con_torre():
+            self.rampa_vista = True
+
+    def _attorno_m400(self, vecchio, gcmd):
+        if self.rampa_vista and self._in_stampa_con_torre():
+            # si decide al prossimo G1: se e' la ritrazione del cambio non si
+            # ferma, altrimenti si aspetta li' come avrebbe fatto l'M400
+            self.rampa_vista = False
+            self.m400_sospeso = True
+            return
+        return vecchio(gcmd)
+
+    def _chiudi_ritrazione(self):
+        # Prima del cambio (o di qualunque altra estrusione): quello che resta
+        # da ritrarre si fa ora, l'ugello e' gia' sollevato.
+        if self.m400_sospeso:
+            self.m400_sospeso = False
+            self._attendi_movimenti()
+        resto, self.ritrazione_mobile = self.ritrazione_mobile, 0.
+        if resto > 1e-4:
+            self.gcode.run_script_from_command(
+                'SAVE_GCODE_STATE NAME=rc_ritrai\n'
+                'G1 E-%.4f F1800\n'
+                'RESTORE_GCODE_STATE NAME=rc_ritrai MOVE=0' % resto)
+
+    def _distanza_xy(self, gm, p):
+        try:
+            st = gm.get_status(self._ora())['gcode_position']
+            x0, y0 = st[0], st[1]
+            assoluta = getattr(gm, 'absolute_coord', True)
+            dx = float(p.get('X', x0 if assoluta else 0.))
+            dy = float(p.get('Y', y0 if assoluta else 0.))
+            if assoluta:
+                dx, dy = dx - x0, dy - y0
+            return math.hypot(dx, dy)
+        except Exception:
+            return 0.
+
+    def _ritrazione_g1(self, vecchio, gcmd, p):
+        """True se il G1 e' gia' stato eseguito qui."""
+        gm = self.printer.lookup_object('gcode_move', None)
+        relativa = (gm is not None
+                    and getattr(gm, 'absolute_extrude', True) is False)
+        try:
+            e = float(p['E']) if 'E' in p else None
+        except ValueError:
+            e = None
+        solo_e = not any(k in p for k in ('X', 'Y', 'Z'))
+        if self.m400_sospeso:
+            self.m400_sospeso = False
+            if e is not None and e <= -1.5 and solo_e and relativa:
+                # la ritrazione del cambio: niente fermata, la si fa
+                # sui movimenti che seguono
+                self.ritrazione_mobile = -e
+                self.ritrazioni_mobili += 1
+                del p['E']    # resta l'F
+                vecchio(gcmd)
+                return True
+            self._attendi_movimenti()
+            return False
+        # ritrazione in movimento in corso
+        if e is not None:
+            self._chiudi_ritrazione()
+            return False
+        if 'X' in p or 'Y' in p:
+            dist = self._distanza_xy(gm, p)
+            if dist > 0.:
+                r = min(self.ritrazione_mobile, self.ritrazione_per_mm * dist)
+                self.ritrazione_mobile -= r
+                if self.ritrazione_mobile < 1e-4:
+                    self.ritrazione_mobile = 0.
+                p['E'] = '%.5f' % -r
+        return False
+
     def _ripresa_mobile_persa(self):
         if self.ripresa_mobile > 0.:
             self.riprese_perse += 1
@@ -948,6 +1057,10 @@ class RCTurbo:
         # righe di spurgo che seguono. Qualunque altro movimento con E annulla
         # senza toccare niente.
         p = gcmd.get_command_parameters()
+        if self.m400_sospeso or self.ritrazione_mobile:
+            fatto = self._ritrazione_g1(vecchio, gcmd, p)
+            if fatto:
+                return
         if 'E' not in p or not (self.ripresa_armata or self.ripresa_mobile):
             return vecchio(gcmd)
         try:
@@ -980,17 +1093,7 @@ class RCTurbo:
             self._ripresa_mobile_persa()
             return vecchio(gcmd)
         if e > 0. and ('X' in p or 'Y' in p):
-            try:
-                st = gm.get_status(self._ora())['gcode_position']
-                x0, y0 = st[0], st[1]
-                assoluta = getattr(gm, 'absolute_coord', True)
-                dx = float(p.get('X', x0 if assoluta else 0.))
-                dy = float(p.get('Y', y0 if assoluta else 0.))
-                if assoluta:
-                    dx, dy = dx - x0, dy - y0
-                dist = math.hypot(dx, dy)
-            except Exception:
-                dist = 0.
+            dist = self._distanza_xy(gm, p)
             if dist > 0.:
                 aggiunta = min(self.ripresa_mobile,
                                self.ripresa_per_mm * dist)
@@ -1742,6 +1845,9 @@ class RCTurbo:
             'ripresa in movimento sulla torre: %s (%g mm per mm di riga; '
             'non finite: %d)' % (self.ripresa_in_movimento,
                                  self.ripresa_per_mm, self.riprese_perse),
+            'ritrazione in movimento sulla torre: %s (%g mm per mm; fatte: %d)'
+            % (self.ritrazione_in_movimento, self.ritrazione_per_mm,
+               self.ritrazioni_mobili),
             'tempi: %s' % self.tempi,
             'temperature massime: ' + massimi,
             'ugelli in coda: %s' % (', '.join(self.in_coda) or 'nessuno'),

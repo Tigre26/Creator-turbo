@@ -173,6 +173,86 @@ class RipresaInMovimento(unittest.TestCase):
         self.assertAlmostEqual(float(self.g1(E=3)['E']), 2.2)
 
 
+class RitrazioneInMovimento(unittest.TestCase):
+    def setUp(self):
+        self.turbo, r, h, applied, self.gcode = make({'ripresa_cambio': True})
+        t = self.turbo
+        t._torre = lambda: True
+        t._stato_stampa = lambda: 'printing'
+        self.th = mock.Mock()
+        self.gm = mock.Mock()
+        self.gm.absolute_extrude = False
+        self.gm.absolute_coord = True
+        self.pos = [126.5, 178.9, 40., 0.]
+        self.gm.get_status.side_effect = (
+            lambda tt: {'gcode_position': list(self.pos)})
+        t.printer.lookup_object.side_effect = (
+            lambda n, d=None: {'gcode_move': self.gm,
+                               'toolhead': self.th}.get(n, d))
+        self.m400 = []
+        self.gcode.run_script_from_command.reset_mock()
+
+    def cmd(self, **params):
+        g = mock.Mock()
+        p = {k: str(v) for k, v in params.items()}
+        g.get_command_parameters.return_value = p
+        return g, p
+
+    def g1(self, **params):
+        g, p = self.cmd(**params)
+        visti = []
+        self.turbo._attorno_g1(lambda x: visti.append(dict(p)), g)
+        if 'X' in p: self.pos[0] = float(p['X'])
+        if 'Y' in p: self.pos[1] = float(p['Y'])
+        return visti[0] if visti else None
+
+    def fine_spurgo(self):
+        g, p = self.cmd(ADVANCE=0)
+        self.turbo._attorno_pa(lambda x: None, g)
+        g, p = self.cmd()
+        self.turbo._attorno_m400(lambda x: self.m400.append(1), g)
+
+    def test_niente_fermata_e_ritrae_sulla_spirale(self):
+        self.fine_spurgo()
+        self.assertEqual(self.m400, [])            # M400 non eseguito
+        self.assertEqual(self.g1(E=-3, F=1800), {'F': '1800'})
+        self.th.wait_moves.assert_not_called()
+        self.assertAlmostEqual(self.turbo.ritrazione_mobile, 3.)
+        self.g1(F=30000)
+        # primo pezzo di spirale 0,5 mm: -0,5
+        r = self.g1(X=127.0, Y=178.9, Z=40.02)
+        self.assertAlmostEqual(float(r['E']), -0.5)
+        for i in range(10):
+            self.g1(X=127.0 + (i % 2) * 0.5 - 0.5 * (i % 2 == 0) + 0.5,
+                    Y=178.9)
+        self.assertEqual(self.turbo.ritrazione_mobile, 0.)
+        self.assertEqual(self.turbo.ritrazioni_mobili, 1)
+
+    def test_il_resto_prima_del_cambio(self):
+        self.fine_spurgo()
+        self.g1(E=-3, F=1800)
+        self.g1(X=127.5, Y=178.9)                  # -1
+        self.turbo._chiudi_ritrazione()
+        sc = self.gcode.run_script_from_command.call_args[0][0]
+        self.assertIn('G1 E-2.0000 F1800', sc)
+        self.assertEqual(self.turbo.ritrazione_mobile, 0.)
+
+    def test_m400_normale_se_non_segue_la_ritrazione(self):
+        self.fine_spurgo()
+        self.assertEqual(self.g1(X=130, E=0.5)['E'], '0.5')
+        self.th.wait_moves.assert_called_once()    # aspetta come l'M400
+
+    def test_m400_senza_rampa_normale(self):
+        g, p = self.cmd()
+        self.turbo._attorno_m400(lambda x: self.m400.append(1), g)
+        self.assertEqual(self.m400, [1])
+
+    def test_pa_di_un_estrusore_non_conta(self):
+        g, p = self.cmd(ADVANCE=0, EXTRUDER='extruder1')
+        self.turbo._attorno_pa(lambda x: None, g)
+        self.assertFalse(self.turbo.rampa_vista)
+
+
 class RipresaMenoPLA(unittest.TestCase):
     def prova(self, materiale, e, assoluto=False):
         turbo, reactor, h, applied, gcode = make(
