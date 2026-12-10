@@ -306,12 +306,38 @@ class AlzaPrimaDelCambio(unittest.TestCase):
     def test_sale_prima_di_andare_al_dock(self):
         o = self.prova(62.)
         self.assertEqual(o[-1], 'CAMBIO')
-        self.assertIn('G1 Z2.00 F600', o[0])
+        self.assertIn('G1 X8.00 Z2.00 F6000', o[0])   # in diagonale
         self.assertIn('RESTORE_GCODE_STATE NAME=rc_alza_cambio MOVE=0', o[0])
 
     def test_non_sfora_il_massimo(self):
-        self.assertIn('G1 Z1.00 F600', self.prova(298.)[0])
+        self.assertIn('G1 X8.00 Z1.00 F6000', self.prova(298.)[0])
         self.assertEqual(self.prova(299.5), ['CAMBIO'])
+
+    def test_vicino_al_bordo_in_verticale(self):
+        turbo, reactor, h, applied, gcode = make({'tempi': False})
+        th = mock.Mock()
+        th.get_position.return_value = [298.5, 100., 62., 0.]
+        th.get_status.return_value = {'axis_maximum': [300., 300., 300., 0.]}
+        turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: th if n == 'toolhead' else mock.Mock())
+        turbo._alza_prima_del_cambio()
+        sc = gcode.run_script_from_command.call_args[0][0]
+        self.assertIn('G1 Z2.00 F600', sc)
+
+    def test_scalda_al_dock(self):
+        turbo, reactor, h, applied, gcode = make({'tempi': False})
+        e1 = h['extruder1']
+        e1.get_temp = lambda t: (180., 220.)
+        turbo._scalda_al_dock(1)
+        sc = gcode.run_script_from_command.call_args[0][0]
+        self.assertEqual(sc, 'TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=217.0')
+        gcode.run_script_from_command.reset_mock()
+        e1.get_temp = lambda t: (219., 220.)        # gia' calda
+        turbo._scalda_al_dock(1)
+        gcode.run_script_from_command.assert_not_called()
+        e1.get_temp = lambda t: (140., 0.)          # in coda, niente target
+        turbo._scalda_al_dock(1)
+        gcode.run_script_from_command.assert_not_called()
 
     def test_niente_se_stessa_testina_o_fuori_stampa(self):
         self.assertEqual(self.prova(62., tool=0), ['CAMBIO'])

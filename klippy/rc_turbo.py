@@ -204,6 +204,13 @@ class RCTurbo:
         # giu'. Prima del cambio si alza di questo (AFC poi riporta giu').
         self.sollevamento_cambio_mm = config.getfloat(
             'sollevamento_cambio_mm', 2., minval=0., maxval=5.)
+        # ...e intanto si sposta verso i dock (X+): niente salita da fermo
+        # sopra la torre. 0 = salita in verticale come prima.
+        self.sollevamento_cambio_dx = config.getfloat(
+            'sollevamento_cambio_dx', 8., minval=0., maxval=30.)
+        # La testina appena presa finisce di scaldarsi vicino al dock, non
+        # ferma sopra la torre (l'M109 di Orca dopo il cambio).
+        self.scalda_al_dock = config.getboolean('scalda_al_dock', True)
         self.tabella_z_piatto = config.getboolean('tabella_z_piatto', False)
         # Al posto del -0,08 fisso di OpenCreator con piatto >= 100 C
         # (negativo = ugello piu' vicino). Vuoto = come OpenCreator.
@@ -860,37 +867,67 @@ class RCTurbo:
             return
         try:
             st = th.get_status(self._ora())
-            z = th.get_position()[2]
+            pos = th.get_position()
+            z = pos[2]
             z_max = st['axis_maximum'][2]
+            x_max = st['axis_maximum'][0]
         except Exception:
             return
         alza = min(alza, z_max - 1. - z)
         if alza <= 0.05:
             return
-        # Dentro il cambio di AFC (dopo save_pos): restore_pos rimette la Z
-        # salvata, quindi qui basta salire.
+        dx = max(0., min(self.sollevamento_cambio_dx, x_max - 1. - pos[0]))
+        # Dentro il cambio di AFC (dopo save_pos): restore_pos rimette X, Y
+        # e Z salvate, quindi qui basta salire spostandosi verso i dock: in
+        # diagonale l'ugello non si ferma mai sopra la torre.
+        if dx > 0.5:
+            mossa = 'G1 X%.2f Z%.2f F6000' % (dx, alza)
+        else:
+            mossa = 'G1 Z%.2f F600' % alza
         self.gcode.run_script_from_command(
             'SAVE_GCODE_STATE NAME=rc_alza_cambio\n'
             'G91\n'
-            'G1 Z%.2f F600\n'
-            'RESTORE_GCODE_STATE NAME=rc_alza_cambio MOVE=0' % alza)
+            '%s\n'
+            'RESTORE_GCODE_STATE NAME=rc_alza_cambio MOVE=0' % mossa)
+
+    def _scalda_al_dock(self, tool):
+        # Dopo la presa, prima che AFC riporti la testina alla torre: se deve
+        # ancora scaldarsi aspetta qui, vicino al dock, cosi' l'M109 di Orca
+        # sopra la torre passa subito e non cola li'.
+        if not self.scalda_al_dock or tool is None or not 0 <= tool < 4:
+            return
+        nome = EXTRUDERS[tool]
+        h = self.pheaters.heaters.get(nome)
+        if h is None:
+            return
+        temp, target = h.get_temp(self._ora())
+        if target < 170. or temp >= target - 3.:
+            return
+        self._info('testina %d: finisce di scaldarsi al dock (%.0f -> %.0f C)'
+                   % (tool + 1, temp, target))
+        self.gcode.run_script_from_command(
+            'TEMPERATURE_WAIT SENSOR=%s MINIMUM=%.1f' % (nome, target - 3.))
 
     def _attorno_cambio(self, vecchio, gcmd):
         tool = gcmd.get_int('T', None)
         in_stampa = (self._stato_stampa() == 'printing'
                      and not self.in_partenza and not self.in_cambio)
-        if in_stampa and self.tempi:
-            self._attendi_movimenti()
-        inizio = self._ora()
         # OpenCreator richiama anche la testina gia' montata (inizio stampa,
         # primo layer): non e' un cambio, niente tempo ne' spurgo.
         stessa = tool is not None and tool == self.ultima_testina
+        # Prima la salita (in movimento), poi l'eventuale attesa per i tempi:
+        # cosi' ci si ferma gia' alzati e spostati, non sopra la torre.
         if in_stampa and tool is not None and not stessa:
             self._alza_prima_del_cambio()
         self._chiudi_ritrazione()
+        if in_stampa and self.tempi:
+            self._attendi_movimenti()
+        inizio = self._ora()
         self.rampa_vista = False
         vecchio(gcmd)
         self.rampa_vista = False
+        if in_stampa and tool is not None and not stessa and self._torre():
+            self._scalda_al_dock(tool)
         if tool is not None:
             self.ultima_testina = tool
         self.ripresa = 0.
