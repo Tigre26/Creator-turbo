@@ -313,6 +313,24 @@ class AlzaPrimaDelCambio(unittest.TestCase):
         self.assertIn('G1 X8.00 Z1.00 F6000', self.prova(298.)[0])
         self.assertEqual(self.prova(299.5), ['CAMBIO'])
 
+    def test_fino_alla_corsia_dei_dock(self):
+        turbo, reactor, h, applied, gcode = make({'tempi': False})
+        th = mock.Mock()
+        th.get_position.return_value = [130., 180., 62., 0.]
+        th.get_status.return_value = {'axis_maximum': [300., 300., 300., 0.]}
+        tc = mock.Mock()
+        tc.approach_x = 250.
+        turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: {'toolhead': th,
+                               'creator5_toolchanger': tc}.get(n, mock.Mock()))
+        turbo._alza_prima_del_cambio()
+        sc = gcode.run_script_from_command.call_args[0][0]
+        self.assertIn('G1 X120.00 Z2.00 F18000', sc)
+        th.get_position.return_value = [255., 180., 62., 0.]   # gia' oltre
+        turbo._alza_prima_del_cambio()
+        sc = gcode.run_script_from_command.call_args[0][0]
+        self.assertIn('G1 X8.00 Z2.00 F6000', sc)
+
     def test_vicino_al_bordo_in_verticale(self):
         turbo, reactor, h, applied, gcode = make({'tempi': False})
         th = mock.Mock()

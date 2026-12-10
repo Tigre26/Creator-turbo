@@ -208,6 +208,9 @@ class RCTurbo:
         # sopra la torre. 0 = salita in verticale come prima.
         self.sollevamento_cambio_dx = config.getfloat(
             'sollevamento_cambio_dx', 8., minval=0., maxval=30.)
+        # ...fino alla corsia dei dock (X250): nessuna sosta sopra la torre.
+        self.sollevamento_fino_ai_dock = config.getboolean(
+            'sollevamento_fino_ai_dock', True)
         # La testina appena presa finisce di scaldarsi vicino al dock, non
         # ferma sopra la torre (l'M109 di Orca dopo il cambio).
         self.scalda_al_dock = config.getboolean('scalda_al_dock', True)
@@ -876,12 +879,23 @@ class RCTurbo:
         alza = min(alza, z_max - 1. - z)
         if alza <= 0.05:
             return
-        dx = max(0., min(self.sollevamento_cambio_dx, x_max - 1. - pos[0]))
+        # Fin sulla corsia dei dock (approach_x di OpenCreator, X250): le
+        # attese di OpenCreator prima dello sgancio (M400, sensori) cadono
+        # li', fuori dalla torre. Il pezzo sotto non e' mai piu' alto dello
+        # strato in corso, e si passa 2 mm sopra.
+        dx = self.sollevamento_cambio_dx
+        if self.sollevamento_fino_ai_dock:
+            tc = self.printer.lookup_object('creator5_toolchanger', None)
+            corsia = getattr(tc, 'approach_x', None)
+            if isinstance(corsia, (int, float)):
+                dx = max(dx, corsia - pos[0])
+        dx = max(0., min(dx, x_max - 1. - pos[0]))
         # Dentro il cambio di AFC (dopo save_pos): restore_pos rimette X, Y
         # e Z salvate, quindi qui basta salire spostandosi verso i dock: in
         # diagonale l'ugello non si ferma mai sopra la torre.
         if dx > 0.5:
-            mossa = 'G1 X%.2f Z%.2f F6000' % (dx, alza)
+            mossa = 'G1 X%.2f Z%.2f F%d' % (
+                dx, alza, 18000 if dx > 20. else 6000)
         else:
             mossa = 'G1 Z%.2f F600' % alza
         self.gcode.run_script_from_command(
