@@ -741,9 +741,62 @@ class RCTurbo:
         except OSError:
             return ''
 
+    def _teste_mappate(self):
+        # Come C5_PRINT_START di OpenCreator: per ogni Tn del file la testina
+        # fisica che lo stampa secondo la mappa di AFC (SET_MAP). Senza AFC o
+        # senza mappa: Tn -> testina n.
+        teste = list(range(4))
+        afc = self.printer.lookup_object('AFC', None)
+        if afc is None:
+            return teste
+        ora = self._ora()
+        try:
+            corsie = afc.get_status(ora).get('lanes', [])
+        except Exception:
+            return teste
+        if not isinstance(corsie, (list, tuple)):
+            return teste
+        for nome in corsie:
+            for prefisso in ('AFC_lane ', 'AFC_stepper '):
+                obj = self.printer.lookup_object(prefisso + nome, None)
+                if obj is None:
+                    continue
+                try:
+                    st = obj.get_status(ora)
+                except Exception:
+                    continue
+                if not isinstance(st, dict):
+                    continue
+                estrusore = str(st.get('extruder') or '')
+                mappa = st.get('map')
+                mappa = [mappa] if isinstance(mappa, str) else list(mappa or [])
+                if estrusore[-1:] not in ('0', '1', '2', '3'):
+                    continue
+                for n in range(4):
+                    if 'T%d' % n in mappa:
+                        teste[n] = int(estrusore[-1:])
+        return teste
+
+    def _materiali_per_testina(self, materiali):
+        # Il file numera i materiali per Tn; il plugin li usa per testina
+        # fisica: con la mappa attiva vanno spostati.
+        teste = self._teste_mappate()
+        if teste == list(range(4)) or not materiali:
+            return materiali
+        fisici = [''] * max(4, len(materiali))
+        for n, m in enumerate(materiali):
+            h = teste[n] if n < 4 else n
+            fisici[h] = m
+        if teste != list(range(4)):
+            self._info('mappa testine: %s' % ', '.join(
+                'T%d->testina %d' % (n + 1, teste[n] + 1)
+                for n in range(min(4, len(materiali))) if teste[n] != n))
+        return fisici
+
     def _torre_dal_file(self):
         testo = self._coda_file()
-        self.materiali_file = materiali_da_testo(testo)
+        self.materiali_file = self._materiali_per_testina(
+            materiali_da_testo(testo))
         torre = torre_da_testo(testo) if testo else None
         if torre:
             sd = self.printer.lookup_object('virtual_sdcard', None)

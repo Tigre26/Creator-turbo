@@ -1,6 +1,6 @@
 # Creator Turbo – plugin OpenCreator
 
-Versione 0.5.28 (11/12/2026). **Installato sulla Creator 5 Pro il 05/11/2026**: provati in stampa limiti di
+Versione 0.5.29 (11/12/2026). **Installato sulla Creator 5 Pro il 05/11/2026**: provati in stampa limiti di
 temperatura, cambio testina più dolce, attesa piatto, torre riconosciuta dal file, tempi. Le funzioni spente
 (carico, tabelle Z, taratura ugello, mesh di riserva) sono controllate solo a secco: 46 prove simulate, macro
 generate con lo stesso motore di Kalico.
@@ -13,6 +13,7 @@ generate con lo stesso motore di Kalico.
 | `klippy/rc_turbo.py` | Modulo Klipper: limite ugelli, guardia camera, cambi testina, tempi, tabella Z, attese |
 | `config/creator-turbo.cfg` | **Impostazioni in cima** (sezione `[rc_turbo]`), limiti di temperatura, macro |
 | `schermo/grumpyscreen-aggiunte.cfg` | Righe da riportare a mano in `grumpyscreen.cfg` |
+| `web/` | Pagina **Abbina colori** (`index.html`) e il suo piccolo server (`server.py`, avviato da `avvia.sh`) |
 | `tests/test_rc_turbo.py` | Prove a secco |
 
 Niente file di OpenCreator modificati: il modulo si aggancia ai loro comandi all'avvio di Klipper
@@ -43,6 +44,30 @@ cambia questi nomi, in `klippy.log` compare "rc_turbo: comando … non trovato" 
 | `piatto_caldo_mm` | −0,01 | Con il piatto da 100 °C in su sostituisce il −0,08 mm fisso di OpenCreator (negativo = ugello più vicino). Primo strato ASA ancora schiacciato → verso 0; linee staccate → più negativo |
 
 Limiti di temperatura applicati subito: ugelli 320 °C, piatto 125 °C, camera 70 °C.
+
+## Pagina "Abbina colori" (http://IP-stampante:8090)
+
+Come la scelta delle bobine di Bambu/Flashforge prima della stampa. Si apre dal telefono o dal PC:
+`http://192.168.1.15:8090`.
+
+1. A sinistra scegli il file (i più recenti in alto, con la ricerca).
+2. Compaiono i filamenti **usati** del file (1, 2, 3, 4 come in Orca) con colore, materiale e grammi.
+3. Per ognuno tocchi la testina reale (1–4). Due filamenti sulla stessa testina non sono permessi;
+   se il materiale del file è diverso da quello della testina compare un avviso giallo.
+   "Abbina per colore" li accoppia da solo (a parità di colore preferisce lo stesso materiale), "1→1" torna normale.
+4. **Abbina e stampa** imposta la mappa di AFC (`RESET_AFC_MAPPING RUNOUT=no` + `SET_MAP`), controlla
+   che la stampante l'abbia presa e avvia la stampa. **Solo abbina** imposta e basta (poi stampi da Fluidd o dallo schermo).
+5. A fine stampa OpenCreator rimette la mappa 1→1 da solo.
+
+Toccando una testina in alto si impostano colore e materiale (`SET_COLOR` / `SET_MATERIAL`): sono gli stessi
+che legge Orca con la sincronizzazione filamenti, e servono per "Abbina per colore" e per l'avviso del materiale.
+
+Temperature, materiale per la ripresa e preriscaldo seguono la testina scelta: OpenCreator sposta i parametri
+per testina all'avvio stampa, e il plugin (`_teste_mappate`) sposta i materiali letti dal file.
+A stampa in corso i pulsanti sono spenti. Il server è una voce `startup` del plugin: parte all'accensione
+(dopo il primo aggiornamento serve un riavvio, oppure `oc-plugin start creator-turbo` da SSH); inoltra a Moonraker
+solo le chiamate che servono alla pagina (niente cancellazioni). Log: `oc-plugin logs creator-turbo`.
+Anteprima senza stampante: aprire `web/index.html?demo=1`.
 
 ## Comandi
 

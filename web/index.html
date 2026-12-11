@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abbina colori</title>
+<style>
+  :root {
+    --bg: #15171b; --card: #1f2228; --card2: #272b33; --line: #343a44;
+    --text: #e8eaed; --muted: #9aa3ae; --accent: #2196f3; --ok: #43a047;
+    --warn: #f9a825; --err: #e53935;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 14px 16px; border-bottom: 1px solid var(--line);
+           display: flex; align-items: center; gap: 10px; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .stato { margin-left: auto; color: var(--muted); font-size: 13px; }
+  main { max-width: 980px; margin: 0 auto; padding: 12px 16px 40px;
+         display: grid; gap: 14px; grid-template-columns: 1fr; }
+  @media (min-width: 820px) { main { grid-template-columns: 320px 1fr; } }
+  section { background: var(--card); border: 1px solid var(--line);
+            border-radius: 10px; padding: 12px; min-width: 0; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em;
+       color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  input[type=search] { width: 100%; padding: 9px 10px; border-radius: 8px;
+       border: 1px solid var(--line); background: var(--card2); color: var(--text);
+       font-size: 15px; margin-bottom: 8px; }
+  .file { display: flex; gap: 10px; align-items: center; padding: 8px;
+          border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+  .file:hover { background: var(--card2); }
+  .file.sel { border-color: var(--accent); background: var(--card2); }
+  .file img, .file .noimg { width: 44px; height: 44px; border-radius: 6px;
+          object-fit: contain; background: #0e0f12; flex: none; }
+  .file .nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file .data { color: var(--muted); font-size: 12px; }
+  #elenco { max-height: 60vh; overflow-y: auto; }
+  .teste { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .testa { background: var(--card2); border-radius: 8px; padding: 8px;
+           text-align: center; font-size: 13px; }
+  .testa .num { font-weight: 700; font-size: 15px; }
+  .testa .mat { color: var(--muted); font-size: 12px; min-height: 16px; }
+  .pallino { width: 26px; height: 26px; border-radius: 50%; display: inline-block;
+             border: 2px solid rgba(255,255,255,.25); vertical-align: middle; flex: none; }
+  .vuoto { background: repeating-linear-gradient(45deg,#333 0 4px,#222 4px 8px); }
+  .testa .pallino { margin: 6px 0 4px; }
+  .anteprima { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+  .anteprima img { width: 96px; height: 96px; object-fit: contain;
+                   background: #0e0f12; border-radius: 8px; flex: none; }
+  .anteprima .titolo { font-weight: 600; word-break: break-word; }
+  .anteprima .info { color: var(--muted); font-size: 13px; }
+  .riga { display: flex; align-items: center; gap: 10px; padding: 10px 0;
+          border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .riga .desc { min-width: 120px; flex: 1; }
+  .riga .desc b { font-size: 15px; }
+  .riga .desc span { color: var(--muted); font-size: 13px; display: block; }
+  .freccia { color: var(--muted); }
+  .scelte { display: flex; gap: 6px; }
+  .scelta { display: flex; align-items: center; gap: 6px; padding: 7px 10px;
+            border-radius: 8px; border: 1px solid var(--line); background: var(--card2);
+            color: var(--text); cursor: pointer; font-size: 14px; }
+  .scelta .pallino { width: 16px; height: 16px; border-width: 1px; }
+  .scelta.on { border-color: var(--accent); background: #16324a; }
+  .scelta.doppia { border-color: var(--err); }
+  .azioni { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  button.prim, button.sec { padding: 11px 18px; border-radius: 8px; font-size: 15px;
+            border: 0; cursor: pointer; font-weight: 600; }
+  button.prim { background: var(--accent); color: white; }
+  button.sec { background: var(--card2); color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .msg { margin-top: 10px; font-size: 14px; min-height: 20px; }
+  .msg.err { color: var(--err); } .msg.ok { color: var(--ok); } .msg.warn { color: var(--warn); }
+  .vuota { color: var(--muted); padding: 20px 4px; text-align: center; }
+  .testa { cursor: pointer; }
+  .testa input[type=color] { width: 44px; height: 30px; border: 0; background: none; padding: 0; margin: 6px 0 4px; }
+  .testa select { width: 100%; padding: 4px; border-radius: 6px; background: var(--card); color: var(--text);
+                  border: 1px solid var(--line); font-size: 13px; }
+  .testa .mini { display: flex; gap: 4px; margin-top: 6px; justify-content: center; }
+  .testa .mini button { padding: 4px 10px; font-size: 13px; border-radius: 6px; }
+  .avviso { width: 100%; color: var(--warn); font-size: 13px; }
+  .testa .num small { font-size: inherit; }
+  @media (max-width: 520px) {
+    .testa .num small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
+    .freccia { display: none; }
+  }
+  .piccolo { color: var(--muted); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Abbina colori</h1>
+  <span class="stato" id="stato">…</span>
+</header>
+<main>
+  <section>
+    <h2>File da stampare</h2>
+    <input type="search" id="cerca" placeholder="Cerca file…">
+    <div id="elenco"><div class="vuota">Carico i file…</div></div>
+  </section>
+  <div style="display:grid;gap:14px;min-width:0">
+    <section>
+      <h2>Testine</h2>
+      <div class="teste" id="teste"></div>
+      <div class="piccolo">Tocca una testina per impostarne colore e materiale (gli stessi che vede Orca con la sincronizzazione filamenti).</div>
+    </section>
+    <section>
+      <h2>Abbinamento</h2>
+      <div id="abbina"><div class="vuota">Scegli un file a sinistra.</div></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const DEMO = new URLSearchParams(location.search).has('demo');
+const st = { files: [], file: null, meta: null, usati: [], mappa: {}, corsie: [], stato: '', thumbs: {} };
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- Moonraker
+async function api(path, opt) {
+  if (DEMO) return demoApi(path, opt);
+  const r = await fetch(path, opt);
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  const j = await r.json();
+  return j.result;
+}
+async function gcode(script) {
+  return api('/printer/gcode/script?script=' + encodeURIComponent(script), { method: 'POST' });
+}
+const enc = (p) => p.split('/').map(encodeURIComponent).join('/');
+
+// ---------------------------------------------------------------- colori
+function hex(c) {
+  if (!c) return '';
+  c = String(c).trim();
+  if (!c.startsWith('#')) c = '#' + c;
+  if (/^#[0-9a-fA-F]{8}$/.test(c)) c = c.slice(0, 7);
+  return /^#[0-9a-fA-F]{6}$/.test(c) ? c : '';
+}
+function distanza(a, b) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const x = p(a), y = p(b);
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+function pallino(c, cls = '') {
+  const h = hex(c);
+  return `<span class="pallino ${h ? '' : 'vuoto'} ${cls}" ${h ? `style="background:${h}"` : ''}></span>`;
+}
+
+// ---------------------------------------------------------------- testine
+async function caricaTeste() {
+  const q = await api('/printer/objects/query?AFC&print_stats');
+  st.stato = (q.status.print_stats || {}).state || '';
+  const nomi = ((q.status.AFC || {}).lanes) || [];
+  let corsie = [];
+  if (nomi.length) {
+    const qs = nomi.map((n) => encodeURIComponent('AFC_lane ' + n)).join('&');
+    const r = await api('/printer/objects/query?' + qs);
+    for (const n of nomi) {
+      const s = r.status['AFC_lane ' + n];
+      if (!s) continue;
+      const ex = String(s.extruder || '');
+      const testa = /[0-3]$/.test(ex) ? +ex.slice(-1) : null;
+      if (testa === null) continue;
+      const mappa = typeof s.map === 'string' ? [s.map] : (s.map || []);
+      corsie.push({ nome: n, testa, colore: s.color, materiale: s.material || '',
+                    nomeFil: s.filament_name || '', mappa,
+                    carica: !!(s.load || s.prep || s.tool_loaded) });
+    }
+  }
+  corsie.sort((a, b) => a.testa - b.testa);
+  st.corsie = corsie;
+  disegnaTeste();
+  $('stato').textContent = st.stato === 'printing' ? 'In stampa'
+    : st.stato === 'paused' ? 'In pausa' : 'Pronta';
+}
+function corsiaDi(testa) { return st.corsie.find((c) => c.testa === testa); }
+const MATERIALI = ['PLA', 'PETG', 'PCTG', 'ASA', 'ABS', 'TPU', 'PA', 'PC', 'PPS'];
+function disegnaTeste() {
+  if (st.modificaTesta !== undefined) return;  // non ridisegnare mentre si sceglie
+  $('teste').innerHTML = [0, 1, 2, 3].map((t) => {
+    const c = corsiaDi(t) || {};
+    return `<div class="testa" data-t="${t}" title="Tocca per impostare colore e materiale">
+      <div class="num"><small>Testina </small>${t + 1}</div>
+      ${pallino(c.colore)}
+      <div class="mat">${esc(c.materiale || '—')}</div></div>`;
+  }).join('');
+  for (const el of $('teste').querySelectorAll('.testa'))
+    el.onclick = () => modificaTesta(+el.dataset.t);
+}
+function modificaTesta(t) {
+  const c = corsiaDi(t);
+  if (!c) return;
+  st.modificaTesta = t;
+  const el = $('teste').querySelector(`.testa[data-t="${t}"]`);
+  const mat = (c.materiale || '').toUpperCase();
+  const opz = (MATERIALI.includes(mat) || !mat ? MATERIALI : [mat, ...MATERIALI])
+    .map((m) => `<option ${m === mat ? 'selected' : ''}>${esc(m)}</option>`).join('');
+  el.onclick = null;
+  el.innerHTML = `<div class="num"><small>Testina </small>${t + 1}</div>
+    <input type="color" id="mcol" value="${hex(c.colore) || '#808080'}">
+    <select id="mmat"><option value="">—</option>${opz}</select>
+    <div class="mini"><button class="sec" id="mok">OK</button><button class="sec" id="mno">✕</button></div>`;
+  $('mno').onclick = (e) => { e.stopPropagation(); delete st.modificaTesta; disegnaTeste(); };
+  $('mok').onclick = async (e) => {
+    e.stopPropagation();
+    const righe = [];
+    const col = $('mcol').value.replace('#', '').toUpperCase();
+    if (col !== (hex(c.colore) || '').replace('#', '').toUpperCase())
+      righe.push(`SET_COLOR LANE=${c.nome} COLOR=${col}`);
+    const m = $('mmat').value;
+    if (m && m !== mat) righe.push(`SET_MATERIAL LANE=${c.nome} MATERIAL=${m}`);
+    delete st.modificaTesta;
+    try {
+      if (righe.length) await gcode(righe.join('\n'));
+      await caricaTeste();
+      if (st.meta) disegnaAbbina();
+    } catch (err) {
+      disegnaTeste();
+      $('stato').textContent = 'Testina non impostata: ' + err.message;
+    }
+  };
+}
+
+// ---------------------------------------------------------------- file
+async function caricaFile() {
+  const r = await api('/server/files/list?root=gcodes');
+  st.files = r.filter((f) => /\.gcode$/i.test(f.path))
+              .sort((a, b) => b.modified - a.modified);
+  disegnaFile();
+}
+function disegnaFile() {
+  const q = $('cerca').value.trim().toLowerCase();
+  const lista = st.files.filter((f) => !q || f.path.toLowerCase().includes(q)).slice(0, 60);
+  if (!lista.length) { $('elenco').innerHTML = '<div class="vuota">Nessun file.</div>'; return; }
+  $('elenco').innerHTML = lista.map((f) => {
+    const d = new Date(f.modified * 1000);
+    return `<div class="file ${st.file === f.path ? 'sel' : ''}" data-p="${encodeURIComponent(f.path)}">
+      ${st.thumbs[f.path] ? `<img src="${st.thumbs[f.path]}" alt="">` : '<span class="noimg"></span>'}
+      <div style="min-width:0"><div class="nome">${esc(f.path)}</div>
+      <div class="data">${d.toLocaleDateString('it-IT')} ${d.toLocaleTimeString('it-IT', {hour:'2-digit',minute:'2-digit'})}</div></div></div>`;
+  }).join('');
+  for (const el of $('elenco').querySelectorAll('.file'))
+    el.onclick = () => scegliFile(decodeURIComponent(el.dataset.p));
+  caricaMiniature(lista.slice(0, 20));
+}
+let miniatureInCorso = false;
+async function caricaMiniature(lista) {
+  if (miniatureInCorso) return;
+  miniatureInCorso = true;
+  let nuove = false;
+  try {
+    for (const f of lista) {
+      if (f.path in st.thumbs) continue;
+      try {
+        const m = await api('/server/files/metadata?filename=' + encodeURIComponent(f.path));
+        st.thumbs[f.path] = miniatura(f.path, m, true);
+        nuove = nuove || !!st.thumbs[f.path];
+      } catch (e) { st.thumbs[f.path] = ''; }
+    }
+  } finally { miniatureInCorso = false; }
+  if (nuove) disegnaFile();
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function liste(v) {
+  // Moonraker: a volte lista, a volte stringa JSON ('["PLA", "PETG"]'),
+  // a volte "PLA;PETG" com'e' nel G-code
+  if (typeof v === 'string' && v.trim().startsWith('[')) {
+    try { v = JSON.parse(v); } catch (e) { /* stringa normale */ }
+  }
+  if (Array.isArray(v)) return v.map((x) => String(x).trim());
+  if (typeof v === 'string' && v.trim())
+    return v.split(/[;,]/).map((x) => x.trim().replace(/^"(.*)"$/, '$1'));
+  return [];
+}
+async function codaFile(path) {
+  // Se Moonraker non da' colori o filamenti usati: li leggo dalla coda del G-code
+  if (DEMO) return '';
+  try {
+    const r = await fetch('/server/files/gcodes/' + enc(path), { headers: { Range: 'bytes=-262144' } });
+    return r.ok ? await r.text() : '';
+  } catch (e) { return ''; }
+}
+function daCoda(testo, chiave) {
+  const m = testo.match(new RegExp('^;\\s*' + chiave + '\\s*=\\s*(.+)$', 'm'));
+  return m ? m[1].trim() : null;
+}
+async function scegliFile(path) {
+  st.file = path; disegnaFile();
+  $('abbina').innerHTML = '<div class="vuota">Leggo il file…</div>';
+  const m = await api('/server/files/metadata?filename=' + encodeURIComponent(path));
+  let colori = liste(m.filament_colors), tipi = liste(m.filament_type);
+  let nomi = liste(m.filament_name), pesi = liste(m.filament_weights).map(Number);
+  let usati = Array.isArray(m.referenced_tools) && m.referenced_tools.length
+    ? m.referenced_tools.map(Number) : null;
+  if (!colori.length || !tipi.length || (!usati && !pesi.length)) {
+    const coda = await codaFile(path);
+    if (!colori.length) colori = liste(daCoda(coda, 'filament_colour') || '');
+    if (!tipi.length) tipi = liste(daCoda(coda, 'filament_type') || '');
+    if (!nomi.length) nomi = liste(daCoda(coda, 'filament_settings_id') || '');
+    if (!pesi.length) pesi = liste(daCoda(coda, 'filament used \\[g\\]') || '').map(Number);
+  }
+  const n = Math.min(4, Math.max(colori.length, tipi.length, 1));
+  if (!usati) usati = pesi.length ? [...Array(n).keys()].filter((i) => pesi[i] > 0)
+                                  : [...Array(n).keys()];
+  usati = usati.filter((i) => i >= 0 && i < 4);
+  if (!usati.length) usati = [0];
+  st.meta = { colori, tipi, nomi, pesi, n, thumb: miniatura(path, m), tempo: m.estimated_time };
+  st.usati = usati;
+  st.mappa = {};
+  for (const i of usati) st.mappa[i] = mappaAttuale(i);
+  disegnaAbbina();
+}
+function miniatura(path, m, piccola) {
+  const t = (m.thumbnails || []).slice()
+    .sort((a, b) => piccola ? a.width - b.width : b.width - a.width)
+    .find((x) => !piccola || x.width >= 40) || (m.thumbnails || [])[0];
+  if (!t) return '';
+  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+  return '/server/files/gcodes/' + enc(dir + t.relative_path);
+}
+function mappaAttuale(i) {
+  const c = st.corsie.find((x) => x.mappa.includes('T' + i));
+  return c ? c.testa : i;
+}
+
+// ---------------------------------------------------------------- abbinamento
+function doppie() {
+  const visti = {}, d = new Set();
+  for (const i of st.usati) {
+    const t = st.mappa[i];
+    if (t in visti) { d.add(t); } else visti[t] = 1;
+  }
+  return d;
+}
+function disegnaAbbina() {
+  const M = st.meta, d = doppie();
+  const ore = M.tempo ? ` · ${Math.floor(M.tempo / 3600)} h ${Math.round(M.tempo % 3600 / 60)} min` : '';
+  let h = `<div class="anteprima">${M.thumb ? `<img src="${M.thumb}" alt="">` : ''}
+    <div><div class="titolo">${esc(st.file)}</div>
+    <div class="info">${st.usati.length} filament${st.usati.length === 1 ? 'o' : 'i'} usat${st.usati.length === 1 ? 'o' : 'i'}${ore}</div></div></div>`;
+  for (const i of st.usati) {
+    const tipo = M.tipi[i] || '', nome = M.nomi[i] && M.nomi[i] !== tipo ? M.nomi[i] : '';
+    h += `<div class="riga">${pallino(M.colori[i])}
+      <div class="desc"><b>Filamento ${i + 1}</b><span>${esc(tipo)}${nome ? ' · ' + esc(nome) : ''}${M.pesi[i] ? ' · ' + M.pesi[i].toFixed(1) + ' g' : ''}</span></div>
+      <span class="freccia">→</span><div class="scelte">` +
+      [0, 1, 2, 3].map((t) => {
+        const c = corsiaDi(t) || {};
+        const on = st.mappa[i] === t;
+        return `<button class="scelta ${on ? 'on' : ''} ${on && d.has(t) ? 'doppia' : ''}" data-i="${i}" data-t="${t}">${pallino(c.colore)}${t + 1}</button>`;
+      }).join('') + `</div>${avvisoMateriale(i)}</div>`;
+  }
+  const occupata = st.stato === 'printing' || st.stato === 'paused';
+  const colori = st.corsie.some((c) => hex(c.colore));
+  h += `<div class="azioni">
+    <button class="prim" id="stampa" ${d.size || occupata ? 'disabled' : ''}>Abbina e stampa</button>
+    <button class="sec" id="solo" ${d.size || occupata ? 'disabled' : ''}>Solo abbina</button>
+    ${colori ? '<button class="sec" id="auto">Abbina per colore</button>' : ''}
+    <button class="sec" id="ripristina">1→1</button></div>
+    <div class="msg ${d.size ? 'err' : occupata ? 'warn' : ''}" id="msg">${
+      d.size ? 'Due filamenti sulla stessa testina: ogni testina ne può stampare uno solo.'
+      : occupata ? 'La stampante sta stampando: l’abbinamento si fa a stampante ferma.' : ''}</div>
+    <div class="piccolo">L’abbinamento vale per la prossima stampa: a fine stampa OpenCreator lo riporta 1→1.</div>`;
+  $('abbina').innerHTML = h;
+  for (const b of $('abbina').querySelectorAll('.scelta'))
+    b.onclick = () => { st.mappa[+b.dataset.i] = +b.dataset.t; disegnaAbbina(); };
+  const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
+  on('stampa', () => applica(true));
+  on('solo', () => applica(false));
+  on('auto', perColore);
+  on('ripristina', () => { for (const i of st.usati) st.mappa[i] = i; disegnaAbbina(); });
+}
+function avvisoMateriale(i) {
+  const tipo = (st.meta.tipi[i] || '').toUpperCase();
+  const c = corsiaDi(st.mappa[i]) || {};
+  const mat = (c.materiale || '').toUpperCase();
+  if (!tipo || !mat || tipo === mat) return '';
+  return `<div class="avviso">Attenzione: il file vuole ${esc(tipo)}, sulla testina ${st.mappa[i] + 1} c'è ${esc(mat)}.</div>`;
+}
+function perColore() {
+  const libere = new Set([0, 1, 2, 3]);
+  const coppie = [];
+  for (const i of st.usati) for (const t of [0, 1, 2, 3]) {
+    const c = corsiaDi(t) || {};
+    const a = hex(st.meta.colori[i]), b = hex(c.colore);
+    const tipo = (st.meta.tipi[i] || '').toUpperCase(), mat = (c.materiale || '').toUpperCase();
+    // a parita' di colore vince lo stesso materiale; un materiale diverso pesa molto
+    if (a && b) coppie.push([distanza(a, b) + (tipo && mat && tipo !== mat ? 300 : 0), i, t]);
+  }
+  coppie.sort((x, y) => x[0] - y[0]);
+  const fatti = new Set();
+  for (const [, i, t] of coppie) {
+    if (fatti.has(i) || !libere.has(t)) continue;
+    st.mappa[i] = t; fatti.add(i); libere.delete(t);
+  }
+  for (const i of st.usati) if (!fatti.has(i)) { const t = [...libere][0]; if (t !== undefined) { st.mappa[i] = t; libere.delete(t); } }
+  disegnaAbbina();
+}
+function messaggio(t, cls) { const m = $('msg'); m.className = 'msg ' + (cls || ''); m.textContent = t; }
+
+async function applica(stampa) {
+  for (const b of $('abbina').querySelectorAll('button')) b.disabled = true;
+  try {
+    await caricaTeste();
+    if (st.stato === 'printing' || st.stato === 'paused') throw new Error('la stampante sta stampando');
+    const righe = ['RESET_AFC_MAPPING RUNOUT=no'];
+    for (const i of st.usati) {
+      const c = corsiaDi(st.mappa[i]);
+      if (!c) throw new Error('non trovo la corsia AFC della testina ' + (st.mappa[i] + 1));
+      if (st.mappa[i] !== i) righe.push(`SET_MAP LANE=${c.nome} MAP=T${i}`);
+    }
+    messaggio('Imposto l’abbinamento…');
+    await gcode(righe.join('\n'));
+    await caricaTeste();
+    const sbagliate = st.usati.filter((i) => mappaAttuale(i) !== st.mappa[i]);
+    if (sbagliate.length) throw new Error('la stampante non ha preso l’abbinamento di ' +
+      sbagliate.map((i) => 'Filamento ' + (i + 1)).join(', '));
+    if (stampa) {
+      messaggio('Avvio la stampa…');
+      await api('/printer/print/start?filename=' + encodeURIComponent(st.file), { method: 'POST' });
+      messaggio('Stampa avviata.', 'ok');
+    } else {
+      messaggio('Abbinamento impostato: avvia la stampa da Fluidd o dallo schermo.', 'ok');
+    }
+  } catch (e) {
+    messaggio('Errore: ' + e.message, 'err');
+  } finally {
+    for (const b of $('abbina').querySelectorAll('button')) b.disabled = false;
+    const d = doppie();
+    if (d.size) { $('stampa').disabled = true; $('solo').disabled = true; }
+  }
+}
+
+// ---------------------------------------------------------------- demo
+const DEMO_L = [
+  { color: '#E31B23', material: 'PLA' }, { color: '#FFFFFF', material: 'PLA' },
+  { color: '#1B9E3E', material: 'PLA' }, { color: '#111111', material: 'PETG' }];
+function demoApi(path, opt) {
+  const corsie = window._demoMap || (window._demoMap = ['T0', 'T1', 'T2', 'T3']);
+  const L = DEMO_L;
+  if (path.startsWith('/printer/objects/query?AFC&'))
+    return Promise.resolve({ status: { AFC: { lanes: ['extruder0', 'extruder1', 'extruder2', 'extruder3'] }, print_stats: { state: 'standby' } } });
+  if (path.startsWith('/printer/objects/query?')) {
+    const s = {};
+    for (let i = 0; i < 4; i++) s['AFC_lane extruder' + i] = Object.assign({ extruder: 'extruder' + i, map: corsie[i], load: true }, L[i]);
+    return Promise.resolve({ status: s });
+  }
+  if (path.startsWith('/server/files/list')) {
+    const t = Date.now() / 1000;
+    return Promise.resolve([
+      { path: 'BABBO COLORATO OK 2_PLA_5h48m.gcode', modified: t - 3600, size: 1 },
+      { path: 'alberello pacchi.gcode', modified: t - 86400, size: 1 },
+      { path: 'Rivlo3D_Babbo_Natale_CREATOR5_PRO_PLA_3h4m.gcode', modified: t - 2 * 86400, size: 1 }]);
+  }
+  if (path.startsWith('/server/files/metadata'))
+    return Promise.resolve({ filament_colors: ['#FFFFFF', '#000000', '#E31B23', '#2E7D32'],
+      filament_type: 'PLA;PLA;PLA;PLA', filament_weights: [12.4, 3.1, 28.7, 0], estimated_time: 20893 });
+  if (path.startsWith('/printer/gcode/script')) {
+    const s = decodeURIComponent(path.split('script=')[1]);
+    for (const r of s.split('\n')) {
+      if (r.startsWith('RESET_AFC_MAPPING')) window._demoMap = ['T0', 'T1', 'T2', 'T3'];
+      const c = r.match(/SET_COLOR LANE=extruder(\d) COLOR=(\w+)/);
+      if (c) DEMO_L[+c[1]].color = '#' + c[2];
+      const mm = r.match(/SET_MATERIAL LANE=extruder(\d) MATERIAL=(\w+)/);
+      if (mm) DEMO_L[+mm[1]].material = mm[2];
+      const m = r.match(/SET_MAP LANE=extruder(\d) MAP=(T\d)/);
+      if (m) {
+        const map = window._demoMap, j = map.indexOf(m[2]);
+        [map[j], map[+m[1]]] = [map[+m[1]], map[j]];
+      }
+    }
+    return Promise.resolve('ok');
+  }
+  return Promise.resolve('ok');
+}
+
+// ---------------------------------------------------------------- avvio
+$('cerca').oninput = disegnaFile;
+(async () => {
+  try { await caricaTeste(); } catch (e) { $('stato').textContent = 'AFC non raggiungibile'; }
+  try { await caricaFile(); } catch (e) {
+    $('elenco').innerHTML = `<div class="vuota">Moonraker non risponde: ${esc(e.message)}</div>`;
+  }
+  setInterval(() => caricaTeste().catch(() => {}), 10000);
+})();
+</script>
+</body>
+</html>

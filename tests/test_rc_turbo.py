@@ -173,6 +173,41 @@ class RipresaInMovimento(unittest.TestCase):
         self.assertAlmostEqual(float(self.g1(E=3)['E']), 2.2)
 
 
+class MappaTestine(unittest.TestCase):
+    def prova(self, mappe):
+        turbo = make()[0]
+        afc = mock.Mock()
+        afc.get_status.return_value = {'lanes': ['extruder%d' % i
+                                                 for i in range(4)]}
+        corsie = {}
+        for i in range(4):
+            c = mock.Mock()
+            c.get_status.return_value = {'extruder': 'extruder%d' % i,
+                                         'map': mappe[i]}
+            corsie['AFC_lane extruder%d' % i] = c
+        turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: afc if n == 'AFC' else corsie.get(n, d))
+        return turbo
+
+    def test_senza_mappa_uguale(self):
+        t = self.prova(['T0', 'T1', 'T2', 'T3'])
+        self.assertEqual(t._materiali_per_testina(['PLA', 'PETG']),
+                         ['PLA', 'PETG'])
+
+    def test_scambio(self):
+        # T0 del file stampato dalla testina 3, T2 dalla testina 1
+        t = self.prova(['T2', 'T1', 'T0', 'T3'])
+        self.assertEqual(t._teste_mappate(), [2, 1, 0, 3])
+        self.assertEqual(
+            t._materiali_per_testina(['PETG', 'PLA', 'ASA', 'TPU']),
+            ['ASA', 'PLA', 'PETG', 'TPU'])
+
+    def test_senza_afc(self):
+        t = make()[0]
+        t.printer.lookup_object.side_effect = lambda n, d=None: d
+        self.assertEqual(t._teste_mappate(), [0, 1, 2, 3])
+
+
 class RitrazioneInMovimento(unittest.TestCase):
     def setUp(self):
         self.turbo, r, h, applied, self.gcode = make({'ripresa_cambio': True})
