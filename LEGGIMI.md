@@ -1,6 +1,6 @@
 # Creator Turbo – plugin OpenCreator
 
-Versione 0.5.30 (11/12/2026). **Installato sulla Creator 5 Pro il 05/11/2026**: provati in stampa limiti di
+Versione 0.5.31 (11/12/2026). **Installato sulla Creator 5 Pro il 05/11/2026**: provati in stampa limiti di
 temperatura, cambio testina più dolce, attesa piatto, torre riconosciuta dal file, tempi. Le funzioni spente
 (carico, tabelle Z, taratura ugello, mesh di riserva) sono controllate solo a secco: 46 prove simulate, macro
 generate con lo stesso motore di Kalico.
@@ -53,6 +53,8 @@ Come la scelta delle bobine di Bambu/Flashforge prima della stampa, dentro Fluid
    ("Cambia file" mostra gli 8 più recenti).
 3. Per ogni filamento usato (1, 2, 3, 4 come in Orca: colore, materiale, grammi) tocchi la testina reale.
    Il colore è scritto a parole (Fluidd non mostra i colori veri) e preso dal codice del colore di Orca.
+   In alto la legenda delle testine (numero, colore, materiale); i pulsanti hanno solo numero e pallino,
+   perché la finestra di Fluidd è stretta (~450 px).
    Due filamenti sulla stessa testina: "Stampa" sparisce finché non correggi. Materiale diverso: avviso.
    "Abbina per colore" li accoppia da solo (a parità di colore preferisce lo stesso materiale), "1-1" torna normale.
 4. **Stampa** imposta la mappa di AFC (`RESET_AFC_MAPPING RUNOUT=no` + `SET_MAP`), controlla che sia

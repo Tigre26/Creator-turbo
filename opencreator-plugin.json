@@ -1,7 +1,7 @@
 {
   "id": "creator-turbo",
   "name": "Creator Turbo",
-  "version": "0.5.30",
+  "version": "0.5.31",
   "description": "Logica di Riccardo per la Creator 5 Pro: limite ugelli, guardia camera, spurgo, carico filamento, torre senza soste, tempi, finestra Abbina colori in Fluidd.",
   "author": "Riccardo",
   "klippy_extras": [

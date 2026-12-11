@@ -301,7 +301,10 @@ class AbbinaColori(unittest.TestCase):
         self.assertIn('Filamento 1: \u26ab Nero - PLA - 10,2 g  ->  testina 1', t)
         self.assertIn('Filamento 3:', t)
         self.assertNotIn('Filamento 4:', t)  # 0 g: non usato
-        self.assertIn('prompt_button 3 \u26ab Nero PLA|RC_ABBINA F=0 T=2|secondary', t)
+        self.assertIn('prompt_button 3 \u26ab|RC_ABBINA F=0 T=2|secondary', t)
+        self.assertIn('prompt_button 4|RC_ABBINA F=0 T=3|secondary', t)  # salmone: niente pallino
+        self.assertIn('Testine:  1 \U0001f534 Rosso PLA  \u00b7  2 \u26aa Bianco PLA', t)
+        self.assertIn('prompt_text 3 \u26ab Nero PLA  \u00b7  4 Salmone PETG', t)
         self.assertIn('prompt_footer_button Stampa|RC_ABBINA AZIONE=STAMPA|primary', t)
         self.assertTrue(self.righe[-1].endswith('prompt_show'))
 

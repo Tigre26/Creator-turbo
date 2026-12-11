@@ -147,14 +147,26 @@ def rgb_da_hex(colore):
     return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
 
 
-def nome_colore(colore):
-    """'#D80000' -> 'Rosso' (con il pallino quando esiste); '' se manca."""
+def _colore_vicino(colore):
     rgb = rgb_da_hex(colore)
     if rgb is None:
+        return None
+    return min(COLORI_NOMI, key=lambda c: sum((a - b) ** 2 for a, b in zip(c[1], rgb)))
+
+
+def nome_colore(colore):
+    """'#D80000' -> 'Rosso' (con il pallino quando esiste); '' se manca."""
+    vicino = _colore_vicino(colore)
+    if vicino is None:
         return ''
-    nome, _, pallino = min(COLORI_NOMI, key=lambda c: sum(
-        (a - b) ** 2 for a, b in zip(c[1], rgb)))
+    nome, _, pallino = vicino
     return ('%s %s' % (pallino, nome)) if pallino else nome
+
+
+def pallino_colore(colore):
+    """Solo il pallino colorato ('' se il colore non ne ha uno)."""
+    vicino = _colore_vicino(colore)
+    return vicino[2] if vicino else ''
 
 
 def distanza_colori(a, b):
@@ -2095,9 +2107,13 @@ class RCTurbo:
              'prompt_button_group_start',
              'prompt_button Cambia file|RC_ABBINA ELENCO=1|secondary']
         if any(rgb_da_hex(c['colore']) for c in corsie.values()):
-            r.append('prompt_button Abbina per colore|RC_ABBINA AUTO=1|info')
+            r.append('prompt_button Per colore|RC_ABBINA AUTO=1|secondary')
         r += ['prompt_button 1-1|RC_ABBINA UNO=1|secondary',
               'prompt_button_group_end']
+        # Legenda delle testine una volta sola: nei pulsanti (stretti, la
+        # finestra di Fluidd e' larga ~450 px) restano numero e pallino
+        r.append(pulito('prompt_text Testine:  %s  \u00b7  %s' % (testa(0), testa(1))))
+        r.append(pulito('prompt_text %s  \u00b7  %s' % (testa(2), testa(3))))
         for i in st['usati']:
             colore = st['colori'][i] if i < len(st['colori']) else ''
             tipo = st['tipi'][i] if i < len(st['tipi']) else ''
@@ -2109,7 +2125,9 @@ class RCTurbo:
                             % (i + 1, dati, st['mappa'][i] + 1)))
             r.append('prompt_button_group_start')
             for t in range(4):
-                r.append(pulito('prompt_button %s' % testa(t))
+                etichetta = ('%d %s' % (t + 1, pallino_colore(
+                    corsie.get(t, {}).get('colore')))).strip()
+                r.append(pulito('prompt_button %s' % etichetta)
                          + '|RC_ABBINA F=%d T=%d|%s' % (
                              i, t, 'primary' if st['mappa'][i] == t else 'secondary'))
             r.append('prompt_button_group_end')
