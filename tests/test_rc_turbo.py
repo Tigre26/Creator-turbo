@@ -1235,6 +1235,22 @@ class Macro(unittest.TestCase):
         turbo.mesh_fatta = True
         self.assertEqual(turbo._temp_preriscaldo('extruder', 100.), 100.)
 
+    def test_carico_un_solo_spurgo(self):
+        pr = self.printer()
+        pr['rc_turbo'] = dict(pr['rc_turbo'], carico_veloce_mm=105.,
+                              carico_veloce_v=5., carico_lento_mm=0.,
+                              carico_lento_v=3.)
+        pr['toolhead']['homed_axes'] = 'xyz'
+        pr['heater_bed'] = {'target': 0.}
+        out = self.render('_RC_CARICA_ESEGUI', {'TOOL': '1', 'TEMP': '240'},
+                          printer=pr)
+        self.assertEqual(out.count('C5_TOOL_PURGE'), 1)
+        self.assertIn('C5_TOOL_PURGE LENGTH=105.0 SPEED=5.0', out)
+        pr['rc_turbo']['carico_lento_mm'] = 45.
+        out = self.render('_RC_CARICA_ESEGUI', {'TOOL': '1', 'TEMP': '240'},
+                          printer=pr)
+        self.assertIn('C5_TOOL_PURGE LENGTH=45.0 SPEED=3.0', out)
+
     def test_spurgo_senza_torre_silicone_a_richiesta(self):
         base = {'T': '1', 'LENGTH': '12', 'TEMP': '215'}
         con = self.render('_RC_SPURGO_CAMBIO', dict(base, PULISCI='1'))
