@@ -208,6 +208,173 @@ class MappaTestine(unittest.TestCase):
         self.assertEqual(t._teste_mappate(), [0, 1, 2, 3])
 
 
+class FakeGcmd:
+    def __init__(self, **params):
+        self.params = {k: str(v) for k, v in params.items()}
+        self.info = []
+
+    def get_command_parameters(self):
+        return dict(self.params)
+
+    def get_int(self, nome, default=None, minval=None, maxval=None):
+        v = int(self.params.get(nome, default))
+        if minval is not None:
+            v = max(minval, v)
+        if maxval is not None:
+            v = min(maxval, v)
+        return v
+
+    def respond_info(self, msg):
+        self.info.append(msg)
+
+
+def gcode_finto(colori, tipi, pesi):
+    return ('G1 X1\n' * 50 + '; filament used [g] = %s\n' % ', '.join(pesi)
+            + '; CONFIG_BLOCK_START\n; filament_colour = %s\n' % ';'.join(colori)
+            + '; filament_type = %s\n; CONFIG_BLOCK_END\n' % ';'.join(tipi)
+            + '; estimated printing time (normal mode) = 3h 3m 56s\n')
+
+
+class AbbinaColori(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.scrivi('vecchio.gcode', ['#FFFFFF'], ['PLA'], ['5.0'], 100)
+        self.scrivi('BABBO 3 colori.gcode', ['#000000', '#FFFFFF', '#D80000', '#FFA69A'],
+                    ['PLA'] * 4, ['10.15', '16.50', '22.07', '0.00'], 200)
+        self.turbo, _, _, _, self.gcode = make()
+        self.righe, self.script = [], []
+        self.gcode.respond_raw.side_effect = self.righe.append
+        self.gcode.run_script_from_command.side_effect = self.esegui
+        self.mappa = {'extruder%d' % i: ['T%d' % i] for i in range(4)}
+        self.colori = ['#E31B23', '#FFFFFF', '#000000', '#FFA69A']
+        self.materiali = ['PLA', 'PLA', 'PLA', 'PETG']
+        self.stato = 'standby'
+        sd = mock.Mock()
+        sd.sdcard_dirname = self.dir
+        afc = mock.Mock()
+        afc.get_status.return_value = {'lanes': list(self.mappa)}
+        stats = mock.Mock()
+        stats.get_status.side_effect = lambda t: {'state': self.stato}
+        corsie = {}
+        for i in range(4):
+            c = mock.Mock()
+            c.get_status.side_effect = (lambda t, i=i: {
+                'extruder': 'extruder%d' % i, 'map': list(self.mappa['extruder%d' % i]),
+                'color': self.colori[i], 'material': self.materiali[i]})
+            corsie['AFC_lane extruder%d' % i] = c
+        oggetti = dict(corsie, virtual_sdcard=sd, AFC=afc, print_stats=stats)
+        self.turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: oggetti.get(n, d))
+
+    def scrivi(self, nome, colori, tipi, pesi, mtime):
+        percorso = os.path.join(self.dir, nome)
+        with open(percorso, 'w') as f:
+            f.write(gcode_finto(colori, tipi, pesi))
+        os.utime(percorso, (mtime, mtime))
+
+    def esegui(self, riga):
+        self.script.append(riga)
+        if riga.startswith('RESET_AFC_MAPPING'):
+            for i in range(4):
+                self.mappa['extruder%d' % i] = ['T%d' % i]
+        if riga.startswith('SET_MAP'):
+            corsia = riga.split('LANE=')[1].split()[0]
+            cmd = riga.split('MAP=')[1].strip()
+            altra = [k for k, v in self.mappa.items() if cmd in v][0]
+            if altra != corsia:
+                self.mappa[altra], self.mappa[corsia] = self.mappa[corsia], [cmd]
+
+    def premi(self, **p):
+        del self.righe[:]
+        g = FakeGcmd(**p)
+        self.turbo.cmd_abbina(g)
+        return g
+
+    def testo(self):
+        return '\n'.join(self.righe)
+
+    def test_apre_l_ultimo_file_con_i_filamenti_usati(self):
+        self.premi()
+        t = self.testo()
+        self.assertIn('// action:prompt_begin Abbina colori', t)
+        self.assertIn('File: BABBO 3 colori.gcode (3h 3m 56s)', t)
+        self.assertIn('Filamento 1: \u26ab Nero - PLA - 10,2 g  ->  testina 1', t)
+        self.assertIn('Filamento 3:', t)
+        self.assertNotIn('Filamento 4:', t)  # 0 g: non usato
+        self.assertIn('prompt_button 3 \u26ab Nero PLA|RC_ABBINA F=0 T=2|secondary', t)
+        self.assertIn('prompt_footer_button Stampa|RC_ABBINA AZIONE=STAMPA|primary', t)
+        self.assertTrue(self.righe[-1].endswith('prompt_show'))
+
+    def test_per_colore_e_stampa(self):
+        self.premi()
+        self.premi(AUTO=1)
+        self.assertEqual(self.turbo.abbina['mappa'], {0: 2, 1: 1, 2: 0})
+        g = self.premi(AZIONE='STAMPA')
+        self.assertEqual(self.script, [
+            'RESET_AFC_MAPPING RUNOUT=no', 'SET_MAP LANE=extruder2 MAP=T0',
+            'SET_MAP LANE=extruder0 MAP=T2',
+            'SDCARD_PRINT_FILE FILENAME="BABBO 3 colori.gcode"'])
+        self.assertEqual(self.turbo._teste_mappate()[:3], [2, 1, 0])
+        self.assertIn('filamento 1 -> testina 3', g.info[0])
+        self.assertEqual(self.righe, ['// action:prompt_end'])
+
+    def test_doppione_blocca(self):
+        self.premi()
+        self.premi(F=1, T=0)
+        t = self.testo()
+        self.assertIn('stessa testina', t)
+        self.assertNotIn('AZIONE=STAMPA', t)
+        self.premi(AZIONE='STAMPA')
+        self.assertEqual(self.script, [])
+
+    def test_avviso_materiale(self):
+        self.premi()
+        self.premi(F=2, T=3)
+        self.assertIn("il file vuole PLA, sulla testina 4 c'e' PETG", self.testo())
+
+    def test_solo_abbina_non_stampa(self):
+        self.premi()
+        self.premi(F=0, T=1)
+        self.premi(F=1, T=0)
+        self.premi(AZIONE='ABBINA')
+        self.assertEqual(self.script, ['RESET_AFC_MAPPING RUNOUT=no',
+                                       'SET_MAP LANE=extruder1 MAP=T0',
+                                       'SET_MAP LANE=extruder0 MAP=T1'])
+        # riaprendo la finestra si vede la mappa impostata
+        self.premi()
+        self.assertEqual(self.turbo.abbina['mappa'], {0: 1, 1: 0, 2: 2})
+
+    def test_in_stampa_niente(self):
+        self.stato = 'printing'
+        self.premi()
+        self.assertNotIn('AZIONE=STAMPA', self.testo())
+        self.premi(AZIONE='STAMPA')
+        self.assertEqual(self.script, [])
+
+    def test_elenco_e_cambio_file(self):
+        self.premi()
+        self.premi(ELENCO=1)
+        t = self.testo()
+        self.assertIn('prompt_button BABBO 3 colori.gcode|RC_ABBINA FILE_N=0|primary', t)
+        self.assertIn('prompt_button vecchio.gcode|RC_ABBINA FILE_N=1|secondary', t)
+        self.premi(FILE_N=1)
+        self.assertEqual(self.turbo.abbina['file'], 'vecchio.gcode')
+        self.assertIn('Filamento 1: \u26aa Bianco - PLA - 5,0 g', self.testo())
+
+    def test_nome_file_pericoloso(self):
+        self.scrivi('a;b.gcode', ['#000000'], ['PLA'], ['1.0'], 300)
+        self.premi()
+        self.premi(AZIONE='STAMPA')
+        self.assertNotIn('SDCARD_PRINT_FILE', ' '.join(self.script))
+        self.assertIn('rinominalo', self.testo())
+
+    def test_nomi_colori(self):
+        self.assertEqual(rc.nome_colore('#D80000'), '\U0001f534 Rosso')
+        self.assertEqual(rc.nome_colore('FFFFFFFF'), '\u26aa Bianco')
+        self.assertEqual(rc.nome_colore(''), '')
+        self.assertEqual(rc.nome_colore('#FFA69A'), 'Salmone')
+
+
 class RitrazioneInMovimento(unittest.TestCase):
     def setUp(self):
         self.turbo, r, h, applied, self.gcode = make({'ripresa_cambio': True})

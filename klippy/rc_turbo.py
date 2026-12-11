@@ -125,6 +125,66 @@ def materiali_da_testo(testo):
     return trovati or []
 
 
+# Nomi dei colori per la finestra "Abbina colori" (Fluidd mostra solo testo)
+COLORI_NOMI = (
+    ('Nero', (0, 0, 0), '\u26ab'), ('Bianco', (255, 255, 255), '\u26aa'),
+    ('Grigio', (128, 128, 128), ''), ('Argento', (192, 192, 192), ''),
+    ('Rosso', (210, 20, 20), '\U0001f534'), ('Arancione', (255, 130, 0), '\U0001f7e0'),
+    ('Giallo', (255, 215, 0), '\U0001f7e1'), ('Oro', (200, 160, 50), '\U0001f7e1'),
+    ('Verde', (20, 150, 40), '\U0001f7e2'), ('Verde chiaro', (130, 220, 80), '\U0001f7e2'),
+    ('Azzurro', (70, 170, 255), '\U0001f535'), ('Blu', (20, 50, 190), '\U0001f535'),
+    ('Viola', (130, 40, 190), '\U0001f7e3'), ('Rosa', (255, 140, 190), ''),
+    ('Salmone', (250, 160, 140), ''), ('Marrone', (120, 70, 20), '\U0001f7e4'),
+    ('Beige', (225, 200, 160), ''))
+
+
+def rgb_da_hex(colore):
+    c = str(colore or '').strip().lstrip('#')
+    if len(c) == 8:
+        c = c[:6]
+    if not re.match(r'^[0-9a-fA-F]{6}$', c):
+        return None
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def nome_colore(colore):
+    """'#D80000' -> 'Rosso' (con il pallino quando esiste); '' se manca."""
+    rgb = rgb_da_hex(colore)
+    if rgb is None:
+        return ''
+    nome, _, pallino = min(COLORI_NOMI, key=lambda c: sum(
+        (a - b) ** 2 for a, b in zip(c[1], rgb)))
+    return ('%s %s' % (pallino, nome)) if pallino else nome
+
+
+def distanza_colori(a, b):
+    ra, rb = rgb_da_hex(a), rgb_da_hex(b)
+    if ra is None or rb is None:
+        return None
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(ra, rb)))
+
+
+def filamenti_da_testo(testo):
+    """Dalla coda del G-code di Orca: colori, materiali, grammi e tempo."""
+    def ultima(chiave):
+        trovato = None
+        for m in re.finditer(r'^[ \t]*;[ \t]*' + chiave + r'[ \t]*=[ \t]*(.+)$',
+                             testo, re.M):
+            trovato = m.group(1).strip()
+        return trovato
+    colori = [c.strip().strip('"') for c in (ultima('filament_colour') or '').split(';')
+              if c.strip()]
+    pesi = []
+    for v in (ultima(r'filament used \[g\]') or '').split(','):
+        try:
+            pesi.append(float(v))
+        except ValueError:
+            pass
+    tempo = ultima(r'estimated printing time \(normal mode\)') or ''
+    return {'colori': colori, 'tipi': materiali_da_testo(testo), 'pesi': pesi,
+            'tempo': tempo}
+
+
 def leggi_materiali(testo):
     """'PLA:220, PETG:240' -> {'PLA': 220.0, 'PETG': 240.0}."""
     tabella = {}
@@ -142,6 +202,7 @@ class RCTurbo:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object('gcode')
+        self.abbina = None  # finestra "Abbina colori"
         cfg_file = self.printer.get_start_args().get('config_file', '')
         self.cartella = os.path.dirname(cfg_file) or '.'
 
@@ -352,6 +413,8 @@ class RCTurbo:
                 ('RC_Z_TESTINA', self.cmd_z_testina,
                  '[TESTINA=1..4] [Z=mm | AGGIUNGI=mm]: correzione Z fissa '
                  'per testina (zoffset.json di OpenCreator)'),
+                ('RC_ABBINA', self.cmd_abbina,
+                 'Finestra: filamenti del file -> testine reali, poi stampa'),
                 ('RC_TARA_UGELLO', self.cmd_tara_ugello,
                  'TOOL=n o TOOLS=0,2|ALL BUILDPLATE_REMOVED=1: ugello '
                  'sul piattello a caldo')):
@@ -741,21 +804,19 @@ class RCTurbo:
         except OSError:
             return ''
 
-    def _teste_mappate(self):
-        # Come C5_PRINT_START di OpenCreator: per ogni Tn del file la testina
-        # fisica che lo stampa secondo la mappa di AFC (SET_MAP). Senza AFC o
-        # senza mappa: Tn -> testina n.
-        teste = list(range(4))
+    def _corsie(self):
+        """Testina fisica -> corsia AFC: nome, colore, materiale, mappa."""
+        out = {}
         afc = self.printer.lookup_object('AFC', None)
         if afc is None:
-            return teste
+            return out
         ora = self._ora()
         try:
             corsie = afc.get_status(ora).get('lanes', [])
         except Exception:
-            return teste
+            return out
         if not isinstance(corsie, (list, tuple)):
-            return teste
+            return out
         for nome in corsie:
             for prefisso in ('AFC_lane ', 'AFC_stepper '):
                 obj = self.printer.lookup_object(prefisso + nome, None)
@@ -768,13 +829,28 @@ class RCTurbo:
                 if not isinstance(st, dict):
                     continue
                 estrusore = str(st.get('extruder') or '')
-                mappa = st.get('map')
-                mappa = [mappa] if isinstance(mappa, str) else list(mappa or [])
                 if estrusore[-1:] not in ('0', '1', '2', '3'):
                     continue
-                for n in range(4):
-                    if 'T%d' % n in mappa:
-                        teste[n] = int(estrusore[-1:])
+                mappa = st.get('map')
+                mappa = [mappa] if isinstance(mappa, str) else list(mappa or [])
+                out[int(estrusore[-1:])] = {
+                    'nome': nome, 'mappa': mappa,
+                    'colore': str(st.get('color') or ''),
+                    'materiale': str(st.get('material') or '').upper()}
+                break
+        return out
+
+    def _teste_mappate(self, corsie=None):
+        # Come C5_PRINT_START di OpenCreator: per ogni Tn del file la testina
+        # fisica che lo stampa secondo la mappa di AFC (SET_MAP). Senza AFC o
+        # senza mappa: Tn -> testina n.
+        teste = list(range(4))
+        if corsie is None:
+            corsie = self._corsie()
+        for testa, c in corsie.items():
+            for n in range(4):
+                if 'T%d' % n in c['mappa']:
+                    teste[n] = testa
         return teste
 
     def _materiali_per_testina(self, materiali):
@@ -1922,6 +1998,221 @@ class RCTurbo:
     # ------------------------------------------------------------------
     # Stato
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Finestra "Abbina colori" (Fluidd e schermo): filamenti del file ->
+    # testine reali con la mappa di AFC, poi stampa
+    # ------------------------------------------------------------------
+    def _cartella_gcode(self):
+        sd = self.printer.lookup_object('virtual_sdcard', None)
+        return getattr(sd, 'sdcard_dirname', None)
+
+    def _file_recenti(self, quanti=8):
+        base = self._cartella_gcode()
+        if not base or not os.path.isdir(base):
+            return []
+        trovati = []
+        for radice, cartelle, files in os.walk(base):
+            cartelle[:] = [c for c in cartelle if not c.startswith('.')]
+            for nome in files:
+                if nome.startswith('.') or not nome.lower().endswith(
+                        ('.gcode', '.gco', '.g')):
+                    continue
+                pieno = os.path.join(radice, nome)
+                try:
+                    trovati.append((os.path.getmtime(pieno),
+                                    os.path.relpath(pieno, base)))
+                except OSError:
+                    pass
+        trovati.sort(reverse=True)
+        return [r for _, r in trovati[:quanti]]
+
+    def _abbina_carica(self, rel, recenti):
+        testo = ''
+        try:
+            with open(os.path.join(self._cartella_gcode(), rel), 'rb') as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - CODA_FILE))
+                testo = f.read().decode('utf-8', 'replace')
+        except (OSError, TypeError):
+            pass
+        fil = filamenti_da_testo(testo)
+        n = min(4, max(len(fil['colori']), len(fil['tipi']), len(fil['pesi']), 1))
+        if fil['pesi']:
+            usati = [i for i in range(n) if i < len(fil['pesi']) and fil['pesi'][i] > 0]
+        else:
+            usati = list(range(n))
+        teste = self._teste_mappate()
+        self.abbina = dict(fil, file=rel, recenti=recenti, usati=usati or [0],
+                           mappa={i: teste[i] for i in (usati or [0])})
+        return self.abbina
+
+    def _prompt(self, righe):
+        for r in righe:
+            self.gcode.respond_raw('// action:' + r.replace('\n', ' '))
+
+    def _abbina_doppie(self, st):
+        viste, doppie = set(), set()
+        for i in st['usati']:
+            t = st['mappa'][i]
+            (doppie if t in viste else viste).add(t)
+        return doppie
+
+    def _abbina_per_colore(self, st, corsie):
+        coppie = []
+        for i in st['usati']:
+            for t, c in corsie.items():
+                d = distanza_colori(st['colori'][i] if i < len(st['colori']) else '',
+                                    c['colore'])
+                if d is None:
+                    continue
+                tipo = st['tipi'][i] if i < len(st['tipi']) else ''
+                if tipo and c['materiale'] and tipo != c['materiale']:
+                    d += 300.  # a parita' di colore vince lo stesso materiale
+                coppie.append((d, i, t))
+        fatti, libere = set(), set(range(4))
+        for _, i, t in sorted(coppie):
+            if i in fatti or t not in libere:
+                continue
+            st['mappa'][i] = t
+            fatti.add(i)
+            libere.discard(t)
+        for i in st['usati']:
+            if i not in fatti and libere:
+                st['mappa'][i] = min(libere)
+                libere.discard(st['mappa'][i])
+
+    def _abbina_mostra(self, st, avviso=''):
+        corsie = self._corsie()
+        pulito = lambda t: str(t).replace('|', '/')
+        def testa(t):
+            c = corsie.get(t, {})
+            return ' '.join(x for x in ('%d' % (t + 1), nome_colore(c.get('colore')),
+                                        c.get('materiale', '')) if x)
+        in_stampa = self._stato_stampa() in ('printing', 'paused')
+        r = ['prompt_end', 'prompt_begin Abbina colori',
+             'prompt_text File: %s%s' % (pulito(os.path.basename(st['file'])),
+                                         ' (%s)' % st['tempo'] if st['tempo'] else ''),
+             'prompt_button_group_start',
+             'prompt_button Cambia file|RC_ABBINA ELENCO=1|secondary']
+        if any(rgb_da_hex(c['colore']) for c in corsie.values()):
+            r.append('prompt_button Abbina per colore|RC_ABBINA AUTO=1|info')
+        r += ['prompt_button 1-1|RC_ABBINA UNO=1|secondary',
+              'prompt_button_group_end']
+        for i in st['usati']:
+            colore = st['colori'][i] if i < len(st['colori']) else ''
+            tipo = st['tipi'][i] if i < len(st['tipi']) else ''
+            peso = st['pesi'][i] if i < len(st['pesi']) else 0.
+            dati = ' - '.join(x for x in (nome_colore(colore) or colore, tipo,
+                                          ('%.1f g' % peso).replace('.', ',') if peso else '')
+                              if x)
+            r.append(pulito('prompt_text Filamento %d: %s  ->  testina %d'
+                            % (i + 1, dati, st['mappa'][i] + 1)))
+            r.append('prompt_button_group_start')
+            for t in range(4):
+                r.append(pulito('prompt_button %s' % testa(t))
+                         + '|RC_ABBINA F=%d T=%d|%s' % (
+                             i, t, 'primary' if st['mappa'][i] == t else 'secondary'))
+            r.append('prompt_button_group_end')
+            mat = corsie.get(st['mappa'][i], {}).get('materiale', '')
+            if tipo and mat and tipo != mat:
+                r.append(pulito('prompt_text ATTENZIONE: il file vuole %s, sulla '
+                                'testina %d c\'e\' %s.' % (tipo, st['mappa'][i] + 1, mat)))
+        doppie = self._abbina_doppie(st)
+        if doppie:
+            r.append('prompt_text Due filamenti sulla stessa testina: correggi '
+                     'prima di stampare.')
+        if in_stampa:
+            r.append('prompt_text Stampa in corso: l\'abbinamento si fa a '
+                     'stampante ferma.')
+        if avviso:
+            r.append(pulito('prompt_text ' + avviso))
+        r.append('prompt_footer_button Annulla|RC_ABBINA AZIONE=ANNULLA|error')
+        if not doppie and not in_stampa:
+            r.append('prompt_footer_button Solo abbina|RC_ABBINA AZIONE=ABBINA|secondary')
+            r.append('prompt_footer_button Stampa|RC_ABBINA AZIONE=STAMPA|primary')
+        r.append('prompt_show')
+        self._prompt(r)
+
+    def _abbina_elenco(self, st):
+        r = ['prompt_end', 'prompt_begin Scegli il file']
+        for k, rel in enumerate(st['recenti']):
+            nome = os.path.basename(rel).replace('|', '/')
+            if len(nome) > 48:
+                nome = nome[:45] + '...'
+            r.append('prompt_button %s|RC_ABBINA FILE_N=%d|%s' % (
+                nome, k, 'primary' if rel == st['file'] else 'secondary'))
+        r += ['prompt_footer_button Indietro|RC_ABBINA MOSTRA=1|secondary',
+              'prompt_show']
+        self._prompt(r)
+
+    def _abbina_applica(self, gcmd, st, stampa):
+        if self._stato_stampa() in ('printing', 'paused'):
+            return self._abbina_mostra(st)
+        if self._abbina_doppie(st):
+            return self._abbina_mostra(st)
+        if stampa and re.search(r'[;"*#\n]', st['file']):
+            return self._abbina_mostra(st, 'Il nome del file contiene ; " * o #: '
+                                       'rinominalo per stamparlo da qui.')
+        corsie = self._corsie()
+        righe = ['RESET_AFC_MAPPING RUNOUT=no']
+        for i in st['usati']:
+            t = st['mappa'][i]
+            if t not in corsie:
+                return self._abbina_mostra(
+                    st, 'Non trovo la corsia AFC della testina %d.' % (t + 1))
+            if t != i:
+                righe.append('SET_MAP LANE=%s MAP=T%d' % (corsie[t]['nome'], i))
+        for riga in righe:
+            self.gcode.run_script_from_command(riga)
+        teste = self._teste_mappate()
+        sbagliate = [i for i in st['usati'] if teste[i] != st['mappa'][i]]
+        if sbagliate:
+            return self._abbina_mostra(st, 'La stampante non ha preso '
+                                       'l\'abbinamento: riprova.')
+        self._prompt(['prompt_end'])
+        gcmd.respond_info('Abbina colori: %s' % ', '.join(
+            'filamento %d -> testina %d' % (i + 1, st['mappa'][i] + 1)
+            for i in st['usati']))
+        if stampa:
+            self.gcode.run_script_from_command(
+                'SDCARD_PRINT_FILE FILENAME="%s"' % st['file'])
+
+    def cmd_abbina(self, gcmd):
+        p = self._parametri(gcmd)
+        st = getattr(self, 'abbina', None)
+        azione = p.get('AZIONE', '').upper()
+        if azione == 'ANNULLA':
+            self._prompt(['prompt_end'])
+            return
+        if st is None or not p:
+            recenti = self._file_recenti()
+            if not recenti:
+                self._prompt(['prompt_end', 'prompt_begin Abbina colori',
+                              'prompt_text Nessun file G-code sulla stampante.',
+                              'prompt_footer_button Chiudi|RC_ABBINA AZIONE=ANNULLA|error',
+                              'prompt_show'])
+                return
+            st = self._abbina_carica(recenti[0], recenti)
+        if 'ELENCO' in p:
+            return self._abbina_elenco(st)
+        if 'FILE_N' in p:
+            k = gcmd.get_int('FILE_N', 0, minval=0)
+            if k < len(st['recenti']):
+                st = self._abbina_carica(st['recenti'][k], st['recenti'])
+        if 'F' in p and 'T' in p:
+            f = gcmd.get_int('F', 0, minval=0, maxval=3)
+            t = gcmd.get_int('T', 0, minval=0, maxval=3)
+            if f in st['mappa']:
+                st['mappa'][f] = t
+        if 'AUTO' in p:
+            self._abbina_per_colore(st, self._corsie())
+        if 'UNO' in p:
+            for i in st['usati']:
+                st['mappa'][i] = i
+        if azione in ('STAMPA', 'ABBINA'):
+            return self._abbina_applica(gcmd, st, azione == 'STAMPA')
+        self._abbina_mostra(st)
+
     def cmd_stato(self, gcmd):
         cf = self.printer.lookup_object('configfile')
         s = cf.get_status(self._ora()).get('settings', {})
