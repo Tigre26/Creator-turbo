@@ -208,6 +208,83 @@ class MappaTestine(unittest.TestCase):
         self.assertEqual(t._teste_mappate(), [0, 1, 2, 3])
 
 
+class MossePiatto(unittest.TestCase):
+    """Difetto di Orca con piu' piatti: mosse di cambio spostate del piatto."""
+    def setUp(self):
+        self.turbo = make()[0]
+        self.turbo.area_file = (0., 0., 256., 256.)
+        self.stato = 'printing'
+        self.gm = mock.Mock()
+        self.gm.absolute_coord = True
+        self.gm.absolute_extrude = False
+        self.scarto = [0., 0.]
+        self.gm.get_status.side_effect = lambda t: {
+            'position': [190. + self.scarto[0], 238. + self.scarto[1], 1., 0.],
+            'gcode_position': [190., 238., 1., 0.]}
+        self.th = mock.Mock()
+        self.th.get_status.return_value = {
+            'axis_minimum': [-2., -5., -10., 0.], 'axis_maximum': [310., 260., 270., 0.]}
+        stats = mock.Mock()
+        stats.get_status.side_effect = lambda t: {'state': self.stato}
+        oggetti = {'gcode_move': self.gm, 'toolhead': self.th, 'print_stats': stats}
+        self.turbo.printer.lookup_object.side_effect = (
+            lambda n, d=None: oggetti.get(n, d))
+
+    def g1(self, **params):
+        gcmd = mock.Mock()
+        p = {k: str(v) for k, v in params.items()}
+        gcmd.get_command_parameters.return_value = p
+        visti = []
+        self.turbo._attorno_g1(lambda g: visti.append(dict(p)), gcmd)
+        return visti[0]
+
+    def test_funzioni(self):
+        testo = '; printable_area = 0x0,256x0,256x256,0x256\n'
+        self.assertEqual(rc.area_da_testo(testo), (0., 0., 256., 256.))
+        self.assertIsNone(rc.area_da_testo('niente'))
+        self.assertAlmostEqual(rc.riporta_coordinata(496.95, 0., 256.), 189.75)
+        self.assertAlmostEqual(rc.riporta_coordinata(-68.2697, 0., 256.), 238.9303)
+        self.assertAlmostEqual(rc.riporta_coordinata(120., 0., 256.), 120.)
+        self.assertIsNone(rc.riporta_coordinata(290., 0., 256.))
+
+    def test_piatto_4(self):
+        p = self.g1(X=496.95, Y=-68.2697, F=18000)
+        self.assertEqual(p, {'X': '189.750', 'Y': '238.930', 'F': '18000'})
+        self.assertEqual(self.turbo.mosse_riportate, 1)
+
+    def test_piatto_2_solo_x(self):
+        self.assertEqual(self.g1(X=496.95, Y=238.93, F=18000)['X'], '189.750')
+
+    def test_con_scarto_testina(self):
+        # l'offset della testina conta per i limiti, non per la correzione
+        self.scarto[:] = [2., -1.]
+        self.assertEqual(self.g1(X=496.95, Y=-68.2697)['Y'], '238.930')
+
+    def test_dentro_la_macchina_non_si_tocca(self):
+        for x in (264., 298., 309.):   # silicone, dock, quasi fine corsa
+            self.assertEqual(self.g1(X=x, Y=2)['X'], str(x))
+        self.assertEqual(self.turbo.mosse_riportate, 0)
+
+    def test_non_e_il_difetto(self):
+        self.assertEqual(self.g1(X=580, Y=100)['X'], '580')   # 580-307,2 = 272,8
+        self.assertEqual(self.turbo.mosse_riportate, 0)
+
+    def test_condizioni(self):
+        self.assertEqual(self.g1(X=496.95, Y=10, E=1)['X'], '496.95')  # estrude
+        self.gm.absolute_coord = False
+        self.assertEqual(self.g1(X=496.95, Y=10)['X'], '496.95')       # relative
+        self.gm.absolute_coord = True
+        self.stato = 'standby'
+        self.assertEqual(self.g1(X=496.95, Y=10)['X'], '496.95')       # fuori stampa
+        self.stato = 'printing'
+        self.turbo.in_cambio = True
+        self.assertEqual(self.g1(X=496.95, Y=10)['X'], '496.95')       # dentro il cambio
+        self.turbo.in_cambio = False
+        self.turbo.area_file = None
+        self.assertEqual(self.g1(X=496.95, Y=10)['X'], '496.95')       # file senza area
+        self.assertEqual(self.turbo.mosse_riportate, 0)
+
+
 class FakeGcmd:
     def __init__(self, **params):
         self.params = {k: str(v) for k, v in params.items()}

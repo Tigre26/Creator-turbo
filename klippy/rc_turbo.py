@@ -197,6 +197,43 @@ def filamenti_da_testo(testo):
             'tempo': tempo}
 
 
+# Orca, progetti a piu' piatti: x/y_after_toolchange (usati nel blocco
+# "G-code cambio filamento") escono nelle coordinate della scena, spostati
+# della posizione del piatto; il passo tra i piatti e' il lato x 1,2.
+# Visto il 14/12/2026: piatto 4 di 256 mm -> X +307,2 e Y -307,2 su tutte
+# le 452 mosse di cambio (X496.95 Y-68.27 invece di X189.75 Y238.93).
+PASSO_PIATTI = 1.2
+
+
+def area_da_testo(testo):
+    """(x0, y0, x1, y1) da '; printable_area = 0x0,256x0,256x256,0x256'."""
+    trovato = None
+    for m in re.finditer(r'^;[ \t]*printable_area[ \t]*=[ \t]*(.+)$', testo, re.M):
+        trovato = m.group(1)
+    if not trovato:
+        return None
+    try:
+        punti = [tuple(float(v) for v in p.strip().split('x'))
+                 for p in trovato.split(',')]
+        xs = [p[0] for p in punti]
+        ys = [p[1] for p in punti]
+    except (ValueError, IndexError):
+        return None
+    area = (min(xs), min(ys), max(xs), max(ys))
+    if area[2] - area[0] < 50. or area[3] - area[1] < 50.:
+        return None
+    return area
+
+
+def riporta_coordinata(v, inizio, fine):
+    """Toglie lo spostamento del piatto di Orca; None se non torna sul piatto."""
+    passo = (fine - inizio) * PASSO_PIATTI
+    n = v - math.floor((v - inizio) / passo) * passo
+    if inizio - 0.5 <= n <= fine + 0.5:
+        return n
+    return None
+
+
 def leggi_materiali(testo):
     """'PLA:220, PETG:240' -> {'PLA': 220.0, 'PETG': 240.0}."""
     tabella = {}
@@ -261,6 +298,9 @@ class RCTurbo:
         self.m400_sospeso = False
         self.ritrazione_mobile = 0.
         self.ritrazioni_mobili = 0
+        # Mosse fuori dalla macchina per il difetto di Orca con piu' piatti
+        self.area_file = None
+        self.mosse_riportate = 0
         self.pulizia_cambio_z_max = config.getfloat('pulizia_cambio_z_max',
                                                     120., minval=0.)
         # Senza torre: spurgo nello scivolo a ogni cambio, ma la passata sul
@@ -883,6 +923,7 @@ class RCTurbo:
 
     def _torre_dal_file(self):
         testo = self._coda_file()
+        self.area_file = area_da_testo(testo) if testo else None
         self.materiali_file = self._materiali_per_testina(
             materiali_da_testo(testo))
         torre = torre_da_testo(testo) if testo else None
@@ -945,6 +986,7 @@ class RCTurbo:
         self.m400_sospeso = False
         self.ritrazione_mobile = 0.
         self.ritrazioni_mobili = 0
+        self.mosse_riportate = 0
         self.mesh_fatta = False
         for i in range(4):
             try:
@@ -1235,6 +1277,54 @@ class RCTurbo:
                 p['E'] = '%.5f' % -r
         return False
 
+    def _riporta_sul_piatto(self, p):
+        # Solo spostamenti (niente E) in stampa, in coordinate assolute, che
+        # finirebbero FUORI DALLA MACCHINA (Klipper fermerebbe la stampa) e
+        # che tolto lo spostamento del piatto di Orca tornano sul piatto.
+        # Tutto il resto passa com'e'.
+        if (self._stato_stampa() != 'printing' or self.in_partenza
+                or self.in_cambio):
+            return
+        gm = self.printer.lookup_object('gcode_move', None)
+        th = self.printer.lookup_object('toolhead', None)
+        if gm is None or th is None or getattr(gm, 'absolute_coord', True) is not True:
+            return
+        ora = self._ora()
+        try:
+            sg = gm.get_status(ora)
+            st = th.get_status(ora)
+            pos, gpos = sg['position'], sg['gcode_position']
+            amin, amax = st['axis_minimum'], st['axis_maximum']
+        except Exception:
+            return
+        nuovi, fuori = {}, False
+        for i, asse in enumerate('XY'):
+            if asse not in p:
+                continue
+            try:
+                v = float(p[asse])
+            except ValueError:
+                return
+            scarto = pos[i] - gpos[i]
+            if amin[i] <= v + scarto <= amax[i]:
+                continue
+            fuori = True
+            n = riporta_coordinata(v, self.area_file[i], self.area_file[i + 2])
+            if n is None or not amin[i] <= n + scarto <= amax[i]:
+                return  # non e' il difetto di Orca: decide Klipper
+            nuovi[asse] = n
+        if not fuori:
+            return
+        prima = ' '.join('%s%s' % (k, p[k]) for k in sorted(nuovi))
+        for asse, n in nuovi.items():
+            p[asse] = '%.3f' % n
+        self.mosse_riportate += 1
+        if self.mosse_riportate == 1:
+            self._info('mossa di cambio fuori dalla macchina (Orca, progetto a '
+                       'piu\' piatti): %s -> %s. Corrette anche le prossime; '
+                       'il numero in RC_STATO' % (prima, ' '.join(
+                           '%s%s' % (k, p[k]) for k in sorted(nuovi))))
+
     def _ripresa_mobile_persa(self):
         if self.ripresa_mobile > 0.:
             self.riprese_perse += 1
@@ -1249,6 +1339,9 @@ class RCTurbo:
         # righe di spurgo che seguono. Qualunque altro movimento con E annulla
         # senza toccare niente.
         p = gcmd.get_command_parameters()
+        if (self.area_file is not None and 'E' not in p
+                and ('X' in p or 'Y' in p)):
+            self._riporta_sul_piatto(p)
         if self.m400_sospeso or self.ritrazione_mobile:
             fatto = self._ritrazione_g1(vecchio, gcmd, p)
             if fatto:
@@ -2261,6 +2354,8 @@ class RCTurbo:
             'ritrazione in movimento sulla torre: %s (%g mm per mm; fatte: %d)'
             % (self.ritrazione_in_movimento, self.ritrazione_per_mm,
                self.ritrazioni_mobili),
+            'mosse di cambio riportate sul piatto (Orca, piu\' piatti): %d'
+            % self.mosse_riportate,
             'tempi: %s' % self.tempi,
             'temperature massime: ' + massimi,
             'ugelli in coda: %s' % (', '.join(self.in_coda) or 'nessuno'),

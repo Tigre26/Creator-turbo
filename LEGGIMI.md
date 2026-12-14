@@ -1,6 +1,6 @@
 # Creator Turbo – plugin OpenCreator
 
-Versione 0.5.31 (11/12/2026). **Installato sulla Creator 5 Pro il 05/11/2026**: provati in stampa limiti di
+Versione 0.5.32 (14/12/2026). **Installato sulla Creator 5 Pro il 05/11/2026**: provati in stampa limiti di
 temperatura, cambio testina più dolce, attesa piatto, torre riconosciuta dal file, tempi. Le funzioni spente
 (carico, tabelle Z, taratura ugello, mesh di riserva) sono controllate solo a secco: 46 prove simulate, macro
 generate con lo stesso motore di Kalico.
@@ -65,6 +65,18 @@ Il colore e il materiale delle testine sono quelli di AFC (`SET_COLOR LANE=extru
 `SET_MATERIAL LANE=extruder0 MATERIAL=PLA`, oppure dalla sincronizzazione filamenti di Orca); servono per
 "Abbina per colore" e per l'avviso. Temperature, materiale per la ripresa e preriscaldo seguono la testina scelta.
 A stampa in corso la finestra non abbina. Comando interno: `RC_ABBINA`.
+
+## Progetti Orca con più piatti
+
+Difetto di Orca: nel blocco "G-code cambio filamento" le coordinate `x_after_toolchange` /
+`y_after_toolchange` escono spostate della posizione del piatto nella scena (passo = lato × 1,2:
+307,2 mm con il piatto da 256). Stampando il piatto 2, 3 o 4 la mossa prima del cambio finisce fuori
+dalla macchina (es. X 496,95 Y −68,27) e Klipper ferma la stampa con "Move out of range".
+Dalla 0.5.32 il plugin la riporta sul piatto da solo: solo spostamenti senza estrusione, in stampa,
+in coordinate assolute, **che finirebbero fuori dalla macchina** e che tolto lo spostamento del piatto
+(letto da `printable_area` del file) tornano sul piatto. Tutto il resto passa com'è. Prima correzione
+scritta in console, il totale in `RC_STATO`. Provato sul file del portarotolo: 452 mosse corrette,
+tutte uguali al punto della torre dove Orca va subito dopo il cambio.
 
 ## Comandi
 
